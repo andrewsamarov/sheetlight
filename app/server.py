@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from . import query
@@ -366,6 +367,33 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 return self._json(meta)
+            if u.path == "/api/ask-lite":
+                with LOCK:
+                    s = doc().sheet(body.get("sheet"))
+                    cols = [{"name": s.column_names[i], "kind": s.kinds[i]} for i in range(s.ncols)]
+                    from . import nlq
+                    ask = nlq.parse(body.get("question", ""), cols)
+                    filters = {}
+                    for f in ask.filters:
+                        if f["op"] in ("in", "between"):
+                            filters[f["col"]] = {"op": f["op"], "v": f.get("values")}
+                        else:
+                            filters[f["col"]] = {"op": f["op"], "v": f.get("value")}
+                    table = query.apply_filters(s, filters, body.get("q", ""))
+                    value = None
+                    if ask.aggregate == "count":
+                        value = table.num_rows
+                    elif ask.aggregate and ask.column and ask.column in table.column_names:
+                        kind = s.kinds[s.col_index(ask.column)]
+                        if kind == "num":
+                            col = pc.cast(table.column(ask.column), pa.float64())
+                            fn = {"sum": pc.sum, "avg": pc.mean, "max": pc.max, "min": pc.min}[ask.aggregate]
+                            value = fn(col).as_py()
+                        else:
+                            ask.notes.append(f"«{ask.column}» — не числовой столбец")
+                    return self._json({"mode": "rules", "ask": ask.to_dict(), "value": value,
+                                       "rows": table.num_rows, "filters": ask.filters,
+                                       "column": ask.column})
             if u.path == "/api/ask":
                 with LOCK:
                     payload = ask_hermes(body.get("question", ""), body["sheet"],

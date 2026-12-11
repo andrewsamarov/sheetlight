@@ -15,6 +15,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from . import formulas
+from .xlsx_patch import save_patched as patch_save
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 CACHE = DATA / "cache"
@@ -538,6 +539,34 @@ class Document:
         return {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
 
     # --- сохранение
+    def _collect_changes(self):
+        changes, kinds = {}, {}
+        for sh in self.sheets:
+            if not sh.patches:
+                continue
+            sheet_changes = {}
+            for (r, c), p in sh.patches.items():
+                if p[0] == "f":
+                    sheet_changes[(r, c)] = ("formula", p[1], sh.value(r, c))
+                else:
+                    sheet_changes[(r, c)] = p[1]
+            changes[sh.name] = sheet_changes
+            kinds[sh.name] = {i: k for i, k in enumerate(sh.kinds)}
+        return changes, kinds
+
+    def _absorb_patches(self):
+        """Правки становятся частью таблицы, история отмены очищается."""
+        for sh in self.sheets:
+            cols = [sh.col(c) for c in range(sh.ncols)]
+            sh.table = pa.Table.from_arrays(cols, names=sh.column_names)
+            sh.patches.clear()
+            sh._cols.clear()
+            sh._fcache.clear()
+            sh._sums = None
+        self.undo.clear()
+        self.redo.clear()
+        self.dirty = False
+
     def save(self, target=None, backup=True) -> Path:
         import xlsxwriter
 
@@ -545,17 +574,33 @@ class Document:
         if target.suffix.lower() == ".csv":
             self.export_csv(target)
             return target
+
+        changes, kinds = self._collect_changes()
+        can_patch = (
+            bool(changes)
+            and self.path.suffix.lower() in (".xlsx", ".xlsm", ".xltx")
+            and self.path.exists()
+        )
+        if can_patch:
+            if backup and target.exists():
+                shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+            patch_save(self.path, target, changes, kinds)
+            self._absorb_patches()
+            self.path = target
+            return target
+
+        # резервный путь: полная перезапись (csv → xlsx, файлы без правок в xlsx)
         if backup and target.exists():
             shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
         wb = xlsxwriter.Workbook(str(target), {"constant_memory": True,
                                                "default_date_format": "yyyy-mm-dd"})
-        for s in self.sheets:
-            ws = wb.add_worksheet(s.name[:31])
-            for c, name in enumerate(s.column_names):
+        for sh in self.sheets:
+            ws = wb.add_worksheet(sh.name[:31])
+            for c, name in enumerate(sh.column_names):
                 ws.write_string(0, c, name)
-            date_idx = [c for c, k in enumerate(s.kinds) if k == "date"]
+            date_idx = [c for c, k in enumerate(sh.kinds) if k == "date"]
             patches_by_row: dict[int, dict] = {}
-            for (r, c), p in s.patches.items():
+            for (r, c), p in sh.patches.items():
                 patches_by_row.setdefault(r, {})[c] = p
 
             def as_dt(v):
@@ -567,7 +612,7 @@ class Document:
                 return v
 
             base = 0
-            for batch in s.table.to_batches(max_chunksize=20000):
+            for batch in sh.table.to_batches(max_chunksize=20000):
                 data = batch.to_pydict()
                 cols = [data[n] for n in batch.schema.names]
                 for c in date_idx:
@@ -585,23 +630,13 @@ class Document:
                     for c, p in patches.items():
                         if p[0] != "f":
                             continue
-                        val = s.value(r, c)
+                        val = sh.value(r, c)
                         cached = None if (isinstance(val, str) and val.startswith("#")) else val
                         ws.write_formula(rr, c, p[1], None, cached)
                 base += batch.num_rows
         wb.close()
-        # правки теперь в файле: переносим их в основную таблицу и чистим историю
-        for sh in self.sheets:
-            cols = [sh.col(c) for c in range(sh.ncols)]
-            sh.table = pa.Table.from_arrays(cols, names=sh.column_names)
-            sh.patches.clear()
-            sh._cols.clear()
-            sh._fcache.clear()
-            sh._sums = None
-        self.undo.clear()
-        self.redo.clear()
+        self._absorb_patches()
         self.path = target
-        self.dirty = False
         return target
 
     def export_csv(self, target, sheet_name=None, delimiter=";") -> Path:

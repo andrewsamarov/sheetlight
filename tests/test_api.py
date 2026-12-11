@@ -118,3 +118,18 @@ def test_unopened_document_is_an_error(api):
         assert exc.value.code == 500
     finally:
         server.STATE["doc"] = prev
+
+def test_ask_lite_sum_with_filter(api):
+    res = post_json(api, "/api/ask-lite", {
+        "sheet": "Данные",
+        "question": "сумма по столбцу Цена где Бренд = Гельтек",
+    })
+    assert res["mode"] == "rules"
+    assert res["value"] == pytest.approx(1234.5 + 2190.25)
+    assert res["rows"] == 3
+    assert res["filters"][0]["col"] == "Бренд"
+
+
+def test_ask_lite_count(api):
+    res = post_json(api, "/api/ask-lite", {"sheet": "Данные", "question": "сколько строк"})
+    assert res["value"] == 5
