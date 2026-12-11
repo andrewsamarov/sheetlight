@@ -61,6 +61,7 @@ async function boot() {
   renderTabs();
   setSheet(S.meta.active || S.meta.sheets[0].name);
   wireEvents();
+  checkHermes();
 }
 
 function renderTabs() {
@@ -887,6 +888,8 @@ async function checkHermes() {
   try {
     const j = await api("/api/hermes");
     S.hermes = j;
+    const ask = document.getElementById("bAsk");
+    if (ask) ask.style.display = j.ok ? "" : "none";
     const chip = document.querySelector(".dh .model");
     if (chip) {
       chip.textContent = j.ok ? "DeepSeek Flash" : "Hermes недоступен";
@@ -959,7 +962,11 @@ function onKey(e) {
   const inField = tag === "input" || tag === "textarea";
 
   if (meta && e.key === "/") { e.preventDefault(); toggleKeys(); return; }
-  if (meta && e.key.toLowerCase() === "k") { e.preventDefault(); toggleDrawer(true); return; }
+  if (meta && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (S.hermes && S.hermes.ok) toggleDrawer(true);
+    return;
+  }
   if (meta && e.key.toLowerCase() === "f") { e.preventDefault(); $("#q").focus(); $("#q").select(); return; }
   if (meta && e.key.toLowerCase() === "s") { e.preventDefault(); saveDoc(e.shiftKey); return; }
   if (meta && e.key.toLowerCase() === "o") { e.preventDefault(); $("#filepick").click(); return; }
