@@ -1,0 +1,139 @@
+"""Документ: чтение, правки, формулы, сохранение, эвристики."""
+import openpyxl
+import pytest
+
+from app.store import Document, parse_user_value
+
+
+def test_parse_user_value():
+    assert parse_user_value("1 234,56") == 1234.56
+    assert parse_user_value("36.53") == 36.53
+    assert parse_user_value("36,53") == 36.53
+    assert parse_user_value("-150") == -150
+    assert parse_user_value("12.11.2026") == "2026-11-12"
+    assert parse_user_value("текст") == "текст"
+    assert parse_user_value("") is None
+
+
+def test_open_columns_and_kinds(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    assert sheet.nrows == 5
+    assert sheet.column_names == ["Товар", "Категория", "Цена", "Дата", "Бренд"]
+    assert sheet.kinds == ["text", "text", "num", "date", "text"]
+    assert sheet.value(0, 0) == "Крем"
+
+
+def test_edit_number_in_locale(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    before = sheet.sums()[2]
+    assert before is not None
+    value = doc.edit(sheet.name, 0, 2, "1 234,56")
+    assert value == 1234.56
+    assert sheet.sums()[2] == pytest.approx(before - 1234.5 + 1234.56)
+
+
+def test_formula_edit_and_recalc(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    value = doc.edit(sheet.name, 0, 2, "=SUM(C3:C4)")
+    # C3 и C4 — третья и четвёртая строки данных: 2190.25 и 450
+    assert value == pytest.approx(2190.25 + 450.0)
+    # формула сохраняется как текст, а отображается значение
+    assert sheet.formula_text(0, 2) == "=SUM(C3:C4)"
+    assert sheet.value(0, 2) == pytest.approx(2640.25)
+
+
+def test_formula_error_shows_code(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    doc.edit(sheet.name, 0, 0, "=C2/0")
+    assert sheet.value(0, 0) == "#ДЕЛ0"
+
+
+def test_undo_redo(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    original = sheet.value(0, 0)
+    doc.edit(sheet.name, 0, 0, "Новое")
+    assert sheet.value(0, 0) == "Новое"
+    doc.undo_last()
+    assert sheet.value(0, 0) == original
+    doc.redo_last()
+    assert sheet.value(0, 0) == "Новое"
+
+
+def test_dirty_flag(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    assert doc.meta()["dirty"] is False
+    doc.edit(doc.sheets[0].name, 0, 0, "x")
+    assert doc.meta()["dirty"] is True
+    doc.undo_last()
+    assert doc.meta()["dirty"] is False
+
+
+def test_save_roundtrip(sample_xlsx, tmp_path):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    doc.edit(sheet.name, 0, 0, "Крем обновлённый")
+    doc.edit(sheet.name, 0, 2, "=C3+C4")
+    out = tmp_path / "saved.xlsx"
+    doc.save(out)
+    assert out.exists()
+    assert doc.meta()["dirty"] is False
+
+    again = Document.open(out)
+    s2 = again.sheets[0]
+    assert s2.value(0, 0) == "Крем обновлённый"
+    assert s2.value(0, 2) == pytest.approx(2640.25)
+    assert again.meta()["dirty"] is False
+
+
+def test_save_creates_backup(sample_xlsx, tmp_path):
+    target = tmp_path / "with_backup.xlsx"
+    doc = Document.open(sample_xlsx)
+    doc.save(target)
+    doc.edit(doc.sheets[0].name, 0, 0, "вторая правка")
+    doc.save(target)
+    assert target.with_suffix(".xlsx.bak").exists()
+
+
+def test_header_rescue(title_row_xlsx):
+    doc = Document.open(title_row_xlsx)
+    data = doc.sheets[1]
+    assert data.column_names[:3] == ["Артикул", "Название", "Итог, ₽"]
+    assert data.nrows == 40
+    assert data.kinds[2] == "num"
+    assert data.value(0, 2) == pytest.approx(100.0)
+
+
+def test_active_sheet_prefers_data(title_row_xlsx):
+    doc = Document.open(title_row_xlsx)
+    assert doc.sheets[doc.default_sheet_index()].name == "Детальная информация"
+
+
+def test_csv_import(sample_csv):
+    doc = Document.open(sample_csv)
+    sheet = doc.sheets[0]
+    assert sheet.column_names == ["Товар", "Цена", "Дата"]
+    assert sheet.kinds == ["text", "num", "date"]
+    assert sheet.value(0, 1) == pytest.approx(1234.5)
+    assert sheet.value(2, 0) == "Гель, синий"
+    assert sheet.value(0, 2) == "2026-11-01"
+
+
+def test_empty_first_sheet_not_opened_when_small(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Титул"
+    ws.append(["Отчёт"])
+    ws2 = wb.create_sheet("Данные")
+    ws2.append(["A", "B"])
+    for i in range(5):
+        ws2.append([i, i * 2])
+    path = tmp_path / "small.xlsx"
+    wb.save(path)
+    doc = Document.open(path)
+    # мало строк (<10) — остаёмся на первом листе
+    assert doc.sheets[doc.default_sheet_index()].name == "Титул"

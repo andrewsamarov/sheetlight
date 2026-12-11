@@ -1,0 +1,88 @@
+"""Запросы: фильтры, сортировка, суммы, значения столбца."""
+import pytest
+
+from app import query
+from app.store import Document
+
+
+@pytest.fixture
+def doc(sample_xlsx):
+    return Document.open(sample_xlsx)
+
+
+def values(table, column):
+    return table.column(column).to_pylist()
+
+
+def test_filter_in_values(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {"Бренд": {"op": "in", "v": ["Гельтек"]}})
+    assert table.num_rows == 3
+    assert set(values(table, "Бренд")) == {"Гельтек"}
+
+
+def test_filter_includes_empty(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {"Бренд": {"op": "in", "v": ["", None]}})
+    assert table.num_rows == 1
+    assert values(table, "Товар") == ["Гель"]
+
+
+def test_filter_between(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {"Цена": {"op": "between", "v": [500, 1500]}})
+    assert table.num_rows == 2
+    assert sorted(values(table, "Цена")) == [890.0, 1234.5]
+
+
+def test_filter_contains(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {"Товар": {"op": "contains", "v": "крем"}})
+    assert table.num_rows == 1
+
+
+def test_filter_notempty(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {"Бренд": {"op": "notempty"}})
+    assert table.num_rows == 4
+
+
+def test_two_filters_and(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {
+        "Бренд": {"op": "in", "v": ["Гельтек"]},
+        "Цена": {"op": "between", "v": [0, 2000]},
+    })
+    assert table.num_rows == 1
+
+
+def test_global_search(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {}, q="гигиена")
+    assert table.num_rows == 2
+
+
+def test_sort_nulls_last(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {})
+    asc = query.sort_table(table, "Цена", "asc")
+    assert values(asc, "Цена")[0] == 450.0
+    assert values(asc, "Цена")[-1] is None
+    desc = query.sort_table(table, "Цена", "desc")
+    assert values(desc, "Цена")[0] == 2190.25
+
+
+def test_sums(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {})
+    kinds = {name: sheet.kinds[i] for i, name in enumerate(sheet.column_names)}
+    total = query.sums(table, kinds)
+    assert total["Цена"] == pytest.approx(1234.5 + 890 + 2190.25 + 450)
+
+
+def test_distinct_values(doc):
+    sheet = doc.sheets[0]
+    data = query.distinct_values(sheet, "Бренд")
+    counts = {str(v["values"]): v["counts"] for v in data["values"]}
+    assert counts["Гельтек"] == 3
+    assert data["total"] == 3

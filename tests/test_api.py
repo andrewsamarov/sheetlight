@@ -1,0 +1,120 @@
+"""HTTP API: метаданные, строки, правки, экспорт (сервер поднимается в процессе)."""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from app import server
+
+
+@pytest.fixture
+def api(sample_xlsx):
+    server.open_document(str(sample_xlsx))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        yield base
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def get_json(base, path, **params):
+    url = f"{base}{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return json.loads(r.read().decode())
+
+
+def post_json(base, path, payload):
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode())
+
+
+def test_meta(api):
+    meta = get_json(api, "/api/meta")
+    assert meta["sheets"][0]["rows"] == 5
+    assert [c["name"] for c in meta["sheets"][0]["cols"]] == ["Товар", "Категория", "Цена", "Дата", "Бренд"]
+    assert meta["dirty"] is False
+
+
+def test_rows_and_sums(api):
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=2)
+    assert data["total"] == 5
+    assert len(data["rows"]) == 2
+    assert data["rows"][0][0] == "Крем"
+    assert data["sums"]["Цена"] == pytest.approx(4764.75)
+
+
+def test_rows_filters_and_sort(api):
+    f = json.dumps({"Бренд": {"op": "in", "v": ["Гельтек"]}})
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=10, f=f)
+    assert data["total"] == 3
+
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=10, sort="Цена", dir="desc")
+    assert data["rows"][0][2] == 2190.25
+
+
+def test_edit_invalidates_cache(api):
+    # сначала читаем — значение попадает в кэш запроса
+    assert get_json(api, "/api/rows", sheet="Данные", offset=0, limit=1)["rows"][0][0] == "Крем"
+    res = post_json(api, "/api/edit", {"sheet": "Данные", "row": 0, "col": 0, "value": "Крем NEW"})
+    assert res["value"] == "Крем NEW"
+    assert res["dirty"] is True
+    assert get_json(api, "/api/rows", sheet="Данные", offset=0, limit=1)["rows"][0][0] == "Крем NEW"
+
+
+def test_undo_api(api):
+    post_json(api, "/api/edit", {"sheet": "Данные", "row": 0, "col": 0, "value": "temp"})
+    res = post_json(api, "/api/undo", {})
+    assert res["changed"]["value"] == "Крем"
+    assert res["dirty"] is False
+
+
+def test_edit_batch(api):
+    res = post_json(api, "/api/edit-batch", {
+        "sheet": "Данные", "row": 1, "col": 2,
+        "rows": [["1 000,5"], ["2 000,5"]],
+    })
+    assert res["applied"] == 2
+    rows = get_json(api, "/api/rows", sheet="Данные", offset=1, limit=2)["rows"]
+    assert rows[0][2] == pytest.approx(1000.5)
+    assert rows[1][2] == pytest.approx(2000.5)
+
+
+def test_distinct(api):
+    data = get_json(api, "/api/distinct", sheet="Данные", col="Категория")
+    assert data["total"] == 2
+
+
+def test_export_csv(api):
+    url = f"{api}/api/export?sheet=%D0%94%D0%B0%D0%BD%D0%BD%D1%8B%D0%B5&format=csv"
+    with urllib.request.urlopen(url, timeout=10) as r:
+        body = r.read().decode("utf-8-sig")
+    assert body.splitlines()[0].startswith("Товар;Категория;Цена")
+    assert "Крем" in body
+
+
+def test_unopened_document_is_an_error(api):
+    prev = server.STATE.get("doc")
+    server.STATE["doc"] = None
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            get_json(api, "/api/rows", sheet="Данные", offset=0, limit=1)
+        assert exc.value.code == 500
+    finally:
+        server.STATE["doc"] = prev

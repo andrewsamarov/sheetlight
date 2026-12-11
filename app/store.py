@@ -1,0 +1,615 @@
+"""Документ: загрузка xlsx/csv, правки поверх исходника, формулы, сохранение."""
+from __future__ import annotations
+
+import csv as _csv
+import datetime as _dt
+import hashlib
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+from . import formulas
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+CACHE = DATA / "cache"
+CACHE.mkdir(parents=True, exist_ok=True)
+
+MISSING = object()
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+RU_DATE_RE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
+NUM_RE = re.compile(r"^[-+]?\d{1,3}(?:[ \u00a0]\d{3})*(?:[.,]\d+)?$|^[-+]?\d+(?:[.,]\d+)?$")
+
+
+def parse_user_value(s: str):
+    """Строка из ввода/CSV → число, дата или текст. Понимает оба разделителя."""
+    if s is None:
+        return None
+    s = str(s).strip()
+    if s == "":
+        return None
+    if NUM_RE.match(s):
+        t = s.replace("\u00a0", "").replace(" ", "").replace(",", ".")
+        try:
+            if "." in t:
+                return float(t)
+            return int(t)
+        except ValueError:
+            pass
+    m = RU_DATE_RE.match(s)
+    if m:
+        d, mo, y = m.groups()
+        try:
+            return _dt.date(int(y), int(mo), int(d)).isoformat()
+        except ValueError:
+            pass
+    if DATE_RE.match(s):
+        return s
+    return s
+
+
+def _kind_of_type(t: pa.DataType) -> str:
+    if pa.types.is_floating(t) or pa.types.is_integer(t):
+        return "num"
+    if pa.types.is_boolean(t):
+        return "bool"
+    if pa.types.is_timestamp(t) or pa.types.is_date(t):
+        return "date"
+    return "text"
+
+
+def _normalize_dates(table: pa.Table, kinds: list[str]) -> pa.Table:
+    """Даты приводим к ISO-строкам: сравнение и сортировка лексикографические."""
+    cols = []
+    for i in range(table.num_columns):
+        col = table.column(i)
+        if kinds[i] == "date" and (pa.types.is_timestamp(col.type) or pa.types.is_date(col.type)):
+            cols.append(pc.strftime(col, format="%Y-%m-%d"))
+        else:
+            cols.append(col)
+    return pa.Table.from_arrays(cols, names=table.column_names)
+
+
+def _looks_misparsed(table: pa.Table) -> bool:
+    """Признак того, что шапку взяли не из той строки: куча безымянных столбцов."""
+    names = [str(n) for n in table.column_names]
+    unnamed = sum(1 for n in names if n.startswith("__UNNAMED__"))
+    return unnamed >= max(1, int(len(names) * 0.25))
+
+
+def _column_from_values(values: list) -> tuple[pa.Array, str]:
+    """Список значений → типизированный массив и вид столбца."""
+    cleaned = [None if (v is None or (isinstance(v, str) and v.strip() == "")) else v for v in values]
+    filled = [v for v in cleaned if v is not None]
+    if filled:
+        nums = [parse_user_value(v) for v in filled]
+        if sum(1 for v in nums if isinstance(v, (int, float)) and not isinstance(v, bool)) >= 0.95 * len(filled):
+            return pa.array([parse_user_value(v) if v is not None else None for v in cleaned], type=pa.float64()), "num"
+        dates = [v for v in filled if isinstance(v, str) and DATE_RE.match(v.strip()[:10])]
+        if len(dates) >= 0.95 * len(filled):
+            return pa.array([None if v is None else str(v).strip()[:10] for v in cleaned], type=pa.string()), "date"
+    return pa.array([None if v is None else str(v) for v in cleaned], type=pa.string()), "text"
+
+
+def _rescue_header(wb, sheet_name: str) -> pa.Table:
+    """Ищем настоящую строку заголовка в первых строках листа."""
+    raw = wb.load_sheet(sheet_name, header_row=None).to_arrow()
+    if isinstance(raw, pa.RecordBatch):
+        raw = pa.Table.from_batches([raw])
+    rows = raw.to_pylist()
+    best_k, best_n = 0, -1
+    for k in range(min(10, len(rows))):
+        nonempty = sum(1 for v in rows[k].values() if v not in (None, ""))
+        if nonempty < 3:
+            continue
+        if nonempty > best_n:
+            best_k, best_n = k, nonempty
+    header = list(rows[best_k].values())
+    names, seen = [], {}
+    for i, v in enumerate(header):
+        name = str(v).strip() if v not in (None, "") else f"col_{i+1}"
+        if name in seen:
+            seen[name] += 1
+            name = f"{name} ({seen[name]})"
+        else:
+            seen[name] = 0
+        names.append(name)
+    body = rows[best_k + 1:]
+    if not body:
+        return pa.Table.from_arrays([pa.array([], pa.string()) for _ in names], names=names)
+    keys = list(body[0].keys())
+    cols = []
+    for i in range(len(names)):
+        values = [row[keys[i]] for row in body]
+        col, _kind = _column_from_values(values)
+        cols.append(col)
+    return pa.Table.from_arrays(cols, names=names)
+
+
+def _detect_kinds(table: pa.Table) -> list[str]:
+    kinds = []
+    n = table.num_rows
+    for i in range(table.num_columns):
+        col = table.column(i)
+        k = _kind_of_type(col.type)
+        if k == "text" and n:
+            sample = [v for v in col.slice(0, min(n, 400)).to_pylist() if v not in (None, "")]
+            if sample and sum(1 for v in sample if DATE_RE.match(str(v))) / len(sample) > 0.9:
+                k = "date"
+        kinds.append(k)
+    return kinds
+
+
+# ------------------------------------------------------------------ лист
+class Sheet:
+    def __init__(self, doc: Document, name: str, table: pa.Table, kinds: list[str]):
+        self.doc = doc
+        self.name = name
+        self.table = table
+        self.kinds = kinds
+        self.patches: dict[tuple[int, int], tuple[str, object]] = {}
+        self._fcache: dict[tuple[int, int], object] = {}
+        self._cols: dict[int, pa.Array] = {}
+        self._sums: dict[int, float] | None = None
+
+    # --- базовые свойства
+    @property
+    def nrows(self) -> int:
+        return self.table.num_rows
+
+    @property
+    def ncols(self) -> int:
+        return self.table.num_columns
+
+    @property
+    def column_names(self) -> list[str]:
+        return self.table.column_names
+
+    def col_index(self, name: str) -> int:
+        try:
+            return self.table.column_names.index(name)
+        except ValueError:
+            raise KeyError(name) from None
+
+    # --- значения
+    def raw(self, r: int, c: int):
+        p = self.patches.get((r, c))
+        if p is not None:
+            return p[1] if p[0] == "v" else p[1]
+        return self.table.column(c)[r].as_py() if 0 <= r < self.nrows else None
+
+    def value(self, r: int, c: int, stack: tuple | None = None):
+        p = self.patches.get((r, c))
+        if p is None:
+            return self.table.column(c)[r].as_py() if 0 <= r < self.nrows else None
+        if p[0] == "v":
+            return p[1]
+        stack = stack or ()
+        key = (self.name, r, c)
+        if key in self._fcache:
+            return self._fcache[key]
+        if key in stack:
+            return "#ЦИКЛ"
+        try:
+            ast = formulas.parse_formula(p[1])
+            val = formulas.evaluate(ast, _Ctx(self.doc, self, stack + (key,)))
+        except formulas.FormulaError as e:
+            val = e.code
+        except Exception:
+            val = "#ОШИБКА"
+        self._fcache[key] = val
+        return val
+
+    def formula_text(self, r: int, c: int):
+        p = self.patches.get((r, c))
+        return p[1] if p and p[0] == "f" else None
+
+    # --- эффективный столбец
+    def col(self, c: int) -> pa.Array | pa.ChunkedArray:
+        if c in self._cols:
+            return self._cols[c]
+        rows = sorted({r for (r, cc) in self.patches if cc == c})
+        if not rows:
+            out = self.table.column(c)
+        else:
+            base = self.table.column(c).to_pandas().copy()
+            vals = {r: self.value(r, c) for r in rows if r < len(base)}
+            if any(v is not None and not isinstance(v, (int, float, bool)) for v in vals.values()):
+                base = base.astype(object)
+            for r, v in vals.items():
+                base.iloc[r] = v
+            try:
+                out = pa.array(base, type=self.table.column(c).type)
+            except (pa.ArrowInvalid, pa.ArrowTypeError):
+                out = pa.array([None if (v is None or v == "") else str(v) for v in base])
+        self._cols[c] = out
+        return out
+
+    def distinct(self, c: int, limit: int = 20000) -> dict:
+        col = self.col(c)
+        vc = pc.value_counts(col)
+        vals = vc.to_pylist()
+        vals.sort(key=lambda d: (-d["counts"], str(d["values"])))
+        return {"values": vals[:limit], "truncated": len(vals) > limit, "total_distinct": len(vals)}
+
+    def sums(self) -> dict[int, float | None]:
+        if self._sums is not None:
+            return self._sums
+        out = {}
+        for c, k in enumerate(self.kinds):
+            if k != "num":
+                continue
+            try:
+                v = pc.sum(pc.cast(self.col(c), pa.float64())).as_py()
+            except Exception:
+                v = None
+            out[c] = v
+        self._sums = out
+        return out
+
+    # --- правки
+    def set(self, r: int, c: int, raw_value) -> tuple:
+        if not (0 <= r < self.nrows and 0 <= c < self.ncols):
+            raise IndexError("ячейка вне таблицы")
+        old = self.patches.get((r, c), MISSING)
+        if isinstance(raw_value, str) and raw_value.startswith("="):
+            self.patches[(r, c)] = ("f", raw_value)
+        else:
+            self.patches[(r, c)] = ("v", raw_value)
+        self._invalidate(c)
+        return old
+
+    def restore(self, r: int, c: int, patch):
+        if patch is MISSING:
+            self.patches.pop((r, c), None)
+        else:
+            self.patches[(r, c)] = patch
+        self._invalidate(c)
+
+    def _invalidate(self, c: int):
+        self._cols.pop(c, None)
+        self._fcache.clear()
+        self._sums = None
+
+    def eff_value(self, r: int, c: int):
+        """Значение для показа: числа — числами, даты — ISO."""
+        v = self.value(r, c)
+        if isinstance(v, bool):
+            return "ИСТИНА" if v else "ЛОЖЬ"
+        return v
+
+
+class _Ctx(formulas.Ctx):
+    def __init__(self, doc: Document, sheet: Sheet, stack: tuple):
+        self.doc = doc
+        self.sheet = sheet
+        self.stack = stack
+
+    def _sheet(self, name):
+        return self.doc.sheet_by_name(name) if name else self.sheet
+
+    def get(self, sheet, row, col):
+        s = self._sheet(sheet)
+        if s is None:
+            raise formulas.FormulaError("#ССЫЛКА", f"нет листа {sheet}")
+        if not (0 <= row < s.nrows and 0 <= col < s.ncols):
+            return None
+        return s.value(row, col, self.stack)
+
+    def range(self, sheet, r1, c1, r2, c2):
+        s = self._sheet(sheet)
+        if s is None:
+            raise formulas.FormulaError("#ССЫЛКА", f"нет листа {sheet}")
+        return [[s.value(r, c, self.stack) for c in range(c1, c2 + 1)] for r in range(r1, r2 + 1)]
+
+
+# ------------------------------------------------------------- документ
+class Document:
+    def __init__(self, path: str | Path):
+        self.path = Path(path).expanduser().resolve()
+        self.sheets: list[Sheet] = []
+        self.undo: list[tuple] = []
+        self.redo: list[tuple] = []
+        self.dirty = False
+        self.loaded_at = time.time()
+
+    # --- загрузка
+    @classmethod
+    def open(cls, path) -> Document:
+        doc = cls(path)
+        doc._load()
+        return doc
+
+    def _cache_key(self, sheet_name: str, suffix="parquet") -> Path:
+        st = self.path.stat()
+        h = hashlib.sha1(f"v3|{self.path}|{st.st_size}|{st.st_mtime_ns}|{sheet_name}".encode()).hexdigest()[:16]
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", self.path.stem)[:32]
+        return CACHE / f"{stem}_{h}.{suffix}"
+
+    def _load(self):
+        ext = self.path.suffix.lower()
+        if ext == ".csv":
+            self._load_csv()
+        else:
+            self._load_xlsx()
+
+    def _load_xlsx(self):
+        import fastexcel
+
+        wb = fastexcel.read_excel(str(self.path))
+        for name in wb.sheet_names:
+            cache_parq = self._cache_key(name)
+            meta_path = cache_parq.with_suffix(".json")
+            if cache_parq.exists() and meta_path.exists():
+                table = pq.read_table(cache_parq)
+                kinds = json.loads(meta_path.read_text())["kinds"]
+            else:
+                sheet = wb.load_sheet(name, header_row=0)
+                table = sheet.to_arrow()
+                if isinstance(table, pa.RecordBatch):
+                    table = pa.Table.from_batches([table])
+                if _looks_misparsed(table):
+                    table = _rescue_header(wb, name)
+                kinds = _detect_kinds(table)
+                table = _normalize_dates(table, kinds)
+                pq.write_table(table, cache_parq, compression="zstd")
+                meta_path.write_text(json.dumps({"kinds": kinds, "sheet": name}))
+            names, seen = [], {}
+            for cname in table.column_names:
+                base = str(cname).strip() if cname is not None else ""
+                base = base or f"col_{len(names)+1}"
+                if base in seen:
+                    seen[base] += 1
+                    base = f"{base} ({seen[base]})"
+                else:
+                    seen[base] = 0
+                names.append(base)
+            table = table.rename_columns(names)
+            self.sheets.append(Sheet(self, str(name), table, kinds))
+        if not self.sheets:
+            raise ValueError("в файле нет листов")
+
+    def _load_csv(self):
+        raw = self.path.read_bytes()[:65536]
+        text = raw.decode("utf-8", "replace")
+        try:
+            dialect = _csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")
+            sep = dialect.delimiter
+        except _csv.Error:
+            sep = "," if text.count(",") >= text.count(";") else ";"
+        import pandas as pd
+
+        df = pd.read_csv(self.path, sep=sep, dtype=str, keep_default_na=False, na_values=[""])
+        cols = []
+        for name in df.columns:
+            s = df[name]
+            nonnull = s.dropna()
+            converted = None
+            if len(nonnull):
+                as_num = nonnull.map(lambda v: parse_user_value(v))
+                nums = [v for v in as_num if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                dates = [v for v in as_num if isinstance(v, str) and DATE_RE.match(v)]
+                if len(nums) / len(nonnull) > 0.95:
+                    converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.float64())
+                    kinds = "num"
+                elif len(dates) / len(nonnull) > 0.95:
+                    converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.string())
+                    kinds = "date"
+            if converted is None:
+                converted = pa.array([None if v in (None, "") else str(v) for v in s], type=pa.string())
+                kinds = "text"
+            cols.append((str(name), converted, kinds))
+        table = pa.table({n: a for n, a, _ in cols})
+        kinds = [k for _, _, k in cols]
+        self.sheets.append(Sheet(self, self.path.stem, table, kinds))
+
+    # --- доступ
+    def sheet_by_name(self, name: str | None):
+        if not name:
+            return None
+        for s in self.sheets:
+            if s.name == name:
+                return s
+        return None
+
+    def sheet(self, name: str | None) -> Sheet:
+        if name:
+            s = self.sheet_by_name(name)
+            if s is None:
+                raise KeyError(name)
+            return s
+        return self.sheets[0]
+
+    def default_sheet_index(self) -> int:
+        """Первый лист пустой (титул), а данные на другом — открываем данные."""
+        if not self.sheets:
+            return 0
+        first = self.sheets[0].nrows
+        best = max(range(len(self.sheets)), key=lambda i: self.sheets[i].nrows)
+        if best != 0 and first < 5 and self.sheets[best].nrows >= max(10, first * 3):
+            return best
+        return 0
+
+    def is_dirty(self) -> bool:
+        return any(sh.patches for sh in self.sheets)
+
+    def meta(self) -> dict:
+        return {
+            "path": str(self.path),
+            "name": self.path.name,
+            "dirty": self.is_dirty(),
+            "active": self.sheets[self.default_sheet_index()].name,
+            "sheets": [{
+                "name": s.name,
+                "rows": s.nrows,
+                "cols": [self._col_meta(s, i) for i in range(s.ncols)],
+            } for s in self.sheets],
+        }
+
+    def _col_meta(self, s: Sheet, i: int) -> dict:
+        col = s.col(i)
+        try:
+            text = pc.cast(col, pa.string())
+            filled = pc.and_(pc.is_valid(col), pc.not_equal(pc.fill_null(text, ""), ""))
+            nonnull = pc.sum(pc.cast(filled, pa.int64())).as_py()
+        except Exception:
+            nonnull = s.nrows
+        d = {"name": s.column_names[i], "kind": s.kinds[i], "nonnull": int(nonnull or 0)}
+        if s.kinds[i] == "num":
+            try:
+                mn = pc.min(pc.cast(col, pa.float64())).as_py()
+                mx = pc.max(pc.cast(col, pa.float64())).as_py()
+                if mn is not None:
+                    d["min"], d["max"] = float(mn), float(mx)
+            except Exception:
+                pass
+        return d
+
+    # --- правки и отмена
+    def _coerce(self, kind: str, raw):
+        if isinstance(raw, str):
+            t = raw.strip()
+            if t.startswith("="):
+                return t
+            if kind == "text":
+                return t if t else None
+            v = parse_user_value(t)
+            return v
+        return raw
+
+    def edit(self, sheet_name, r, c, raw):
+        s = self.sheet(sheet_name)
+        raw = self._coerce(s.kinds[c], raw)
+        old = s.set(r, c, raw)
+        self.undo.append((s.name, r, c, old))
+        self.redo.clear()
+        self.dirty = True
+        return s.value(r, c)
+
+    def edit_many(self, sheet_name, r0: int, c0: int, rows: list) -> int:
+        s = self.sheet(sheet_name)
+        n = 0
+        for i, row in enumerate(rows):
+            r = r0 + i
+            if r >= s.nrows:
+                break
+            for j, val in enumerate(row):
+                c = c0 + j
+                if c >= s.ncols:
+                    break
+                raw = self._coerce(s.kinds[c], val)
+                old = s.patches.get((r, c), MISSING)
+                s.patches[(r, c)] = ("f", raw) if isinstance(raw, str) and raw.startswith("=") else ("v", raw)
+                self.undo.append((s.name, r, c, old))
+                n += 1
+        s._cols.clear()
+        s._fcache.clear()
+        s._sums = None
+        self.redo.clear()
+        self.dirty = True
+        return n
+
+    def undo_last(self):
+        if not self.undo:
+            return None
+        name, r, c, old = self.undo.pop()
+        s = self.sheet(name)
+        cur = s.patches.get((r, c), MISSING)
+        s.restore(r, c, old)
+        self.redo.append((name, r, c, cur))
+        self.dirty = True
+        return {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+
+    def redo_last(self):
+        if not self.redo:
+            return None
+        name, r, c, new = self.redo.pop()
+        s = self.sheet(name)
+        cur = s.patches.get((r, c), MISSING)
+        s.restore(r, c, new)
+        self.undo.append((name, r, c, cur))
+        self.dirty = True
+        return {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+
+    # --- сохранение
+    def save(self, target=None, backup=True) -> Path:
+        import xlsxwriter
+
+        target = Path(target).expanduser().resolve() if target else self.path
+        if target.suffix.lower() == ".csv":
+            self.export_csv(target)
+            return target
+        if backup and target.exists():
+            shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+        wb = xlsxwriter.Workbook(str(target), {"constant_memory": True,
+                                               "default_date_format": "yyyy-mm-dd"})
+        for s in self.sheets:
+            ws = wb.add_worksheet(s.name[:31])
+            for c, name in enumerate(s.column_names):
+                ws.write_string(0, c, name)
+            date_idx = [c for c, k in enumerate(s.kinds) if k == "date"]
+            patches_by_row: dict[int, dict] = {}
+            for (r, c), p in s.patches.items():
+                patches_by_row.setdefault(r, {})[c] = p
+
+            def as_dt(v):
+                if isinstance(v, str) and DATE_RE.match(v):
+                    try:
+                        return _dt.datetime.strptime(v, "%Y-%m-%d")
+                    except ValueError:
+                        return v
+                return v
+
+            base = 0
+            for batch in s.table.to_batches(max_chunksize=20000):
+                data = batch.to_pydict()
+                cols = [data[n] for n in batch.schema.names]
+                for c in date_idx:
+                    cols[c] = [as_dt(v) for v in cols[c]]
+                for i in range(batch.num_rows):
+                    r, rr = base + i, base + i + 1
+                    patches = patches_by_row.get(r)
+                    if not patches:
+                        ws.write_row(rr, 0, [None if v is None or v == "" else v for v in (col[i] for col in cols)])
+                        continue
+                    vals = [col[i] for col in cols]
+                    for c, p in patches.items():
+                        vals[c] = None if p[0] == "f" else (as_dt(p[1]) if c in date_idx else p[1])
+                    ws.write_row(rr, 0, [None if v is None or v == "" else v for v in vals])
+                    for c, p in patches.items():
+                        if p[0] != "f":
+                            continue
+                        val = s.value(r, c)
+                        cached = None if (isinstance(val, str) and val.startswith("#")) else val
+                        ws.write_formula(rr, c, p[1], None, cached)
+                base += batch.num_rows
+        wb.close()
+        # правки теперь в файле: переносим их в основную таблицу и чистим историю
+        for sh in self.sheets:
+            cols = [sh.col(c) for c in range(sh.ncols)]
+            sh.table = pa.Table.from_arrays(cols, names=sh.column_names)
+            sh.patches.clear()
+            sh._cols.clear()
+            sh._fcache.clear()
+            sh._sums = None
+        self.undo.clear()
+        self.redo.clear()
+        self.path = target
+        self.dirty = False
+        return target
+
+    def export_csv(self, target, sheet_name=None, delimiter=";") -> Path:
+        s = self.sheet(sheet_name)
+        target = Path(target).expanduser().resolve()
+        with open(target, "w", encoding="utf-8-sig", newline="") as f:
+            w = _csv.writer(f, delimiter=delimiter, lineterminator="\n")
+            w.writerow(s.column_names)
+            for r in range(s.nrows):
+                w.writerow(["" if (v := s.value(r, c)) is None else v for c in range(s.ncols)])
+        return target

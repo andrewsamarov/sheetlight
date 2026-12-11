@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Table</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="toolbar">
+    <div class="fname" id="fname">Таблица</div>
+    <div class="sep"></div>
+    <button class="ibtn" id="bUndo" title="Отменить ⌘Z"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 0 14h-3"/></svg></button>
+    <button class="ibtn" id="bRedo" title="Повторить ⇧⌘Z"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"/><path d="M20 9h-9a7 7 0 0 0 0 14h3"/></svg></button>
+    <div class="sep"></div>
+    <button class="ibtn" id="bSave" title="Сохранить ⌘S"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></button>
+    <div class="menu-wrap">
+      <button class="ibtn" id="bMenu" title="Меню">⋯</button>
+      <div class="menu" id="menu">
+        <button data-act="open">Открыть файл…<span class="hint">⌘O</span></button>
+        <button data-act="save">Сохранить<span class="hint">⌘S</span></button>
+        <button data-act="saveas">Сохранить как…<span class="hint">⇧⌘S</span></button>
+        <div class="div"></div>
+        <button data-act="export-csv">Экспорт CSV (;)</button>
+        <button data-act="export-tsv">Экспорт TSV</button>
+        <div class="div"></div>
+        <button data-act="hideempty">Скрыть пустые столбцы</button>
+        <button data-act="keys">Горячие клавиши<span class="hint">⌘/</span></button>
+      </div>
+    </div>
+    <div class="grow"></div>
+    <div class="search">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="q" placeholder="Поиск по таблице ⌘F" autocomplete="off">
+    </div>
+    <button class="ask" id="bAsk">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6 5.6 1.9-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/></svg>
+      Спросить <kbd>⌘K</kbd>
+    </button>
+  </div>
+
+  <div class="fxbar">
+    <div class="cellref" id="cellref">A1</div>
+    <span class="fx">fx</span>
+    <input id="fxinput" autocomplete="off" spellcheck="false" placeholder="значение или =формула">
+  </div>
+
+  <div class="chipbar" id="chipbar"></div>
+
+  <div class="sheet" id="sheet">
+    <div id="spacer">
+      <div id="head"></div>
+      <div id="body"></div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="tabs" id="tabs"></div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="drawer" id="drawer">
+    <div class="grip" id="drawerGrip" title="Потяните, чтобы изменить ширину"></div>
+    <div class="dh">
+      <div class="logo">H</div><div class="nm">Hermes</div><span class="model">DeepSeek Flash</span>
+      <button class="x" id="bCloseDrawer">✕</button>
+    </div>
+    <div class="dbody" id="dbody">
+      <div id="askHome">
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Спросите про таблицу — посчитаю локально и покажу, какие строки отобрал.</div>
+        <div class="examples">
+          <div class="ex">Сумма числового столбца по условию</div>
+          <div class="ex">Сколько строк с пустым значением</div>
+          <div class="ex">Среднее по выборке</div>
+        </div>
+      </div>
+    </div>
+    <div class="dfoot">
+      <div class="askbox">
+        <button class="mic" title="Диктовка (macOS)">🎙</button>
+        <textarea id="askText" rows="1" placeholder="Спросите про таблицу…"></textarea>
+        <button class="send" id="bSend" title="Отправить">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 12l16-8-6 16-2-6z"/></svg>
+        </button>
+      </div>
+      <div class="hintline"><span><b>Enter</b> — отправить</span><span><b>⇧Enter</b> — новая строка</span></div>
+    </div>
+  </div>
+
+  <div class="pop" id="popFilter">
+    <div class="ph">
+      <span class="nm" id="fpName">Столбец</span>
+      <div class="grow"></div>
+      <span style="font-size:10.5px;color:var(--faint);text-transform:uppercase">сортировка</span>
+      <button class="sbtn" id="fpAsc" title="По возрастанию">↑</button>
+      <button class="sbtn" id="fpDesc" title="По убыванию">↓</button>
+    </div>
+    <div class="ps"><input id="fpSearch" placeholder="Поиск по значениям" autocomplete="off"></div>
+    <div class="quick"><span data-q="all">Все</span><span data-q="none">Ничего</span><span data-q="inv">Инвертировать</span></div>
+    <div class="vals" id="fpVals"></div>
+    <div class="pf">
+      <span class="info" id="fpInfo"></span>
+      <span style="display:flex;gap:8px">
+        <button class="btn" id="fpReset">Сбросить</button>
+        <button class="btn primary" id="fpApply">Применить</button>
+      </span>
+    </div>
+  </div>
+
+  <div class="pop keys" id="popKeys">
+    <div class="ph"><span class="nm">Горячие клавиши</span><div class="grow"></div><span style="font-size:10.5px;color:var(--faint)">macOS</span></div>
+    <div class="kbody">
+      <div class="kgrp">Навигация</div>
+      <div class="krow"><span>По ячейкам</span><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd></div>
+      <div class="krow"><span>Край строки</span><kbd>⌘</kbd><kbd>←</kbd></div>
+      <div class="krow"><span>Край столбца</span><kbd>⌘</kbd><kbd>↑</kbd></div>
+      <div class="krow"><span>Начало / конец таблицы</span><kbd>⌘</kbd><kbd>Home</kbd></div>
+      <div class="krow"><span>Страница вверх / вниз</span><kbd>PgUp</kbd><kbd>PgDn</kbd></div>
+      <div class="krow"><span>Следующий лист</span><kbd>⌃</kbd><kbd>Tab</kbd></div>
+      <div class="kgrp">Выделение и правка</div>
+      <div class="krow"><span>Расширить диапазон</span><kbd>⇧</kbd><kbd>→</kbd></div>
+      <div class="krow"><span>Редактировать</span><kbd>Enter</kbd><kbd>F2</kbd></div>
+      <div class="krow"><span>Принять и вправо</span><kbd>Tab</kbd></div>
+      <div class="krow"><span>Очистить</span><kbd>⌫</kbd></div>
+      <div class="krow"><span>Отменить / вернуть</span><kbd>⌘</kbd><kbd>Z</kbd></div>
+      <div class="krow"><span>Копировать / вставить</span><kbd>⌘</kbd><kbd>C</kbd><kbd>V</kbd></div>
+      <div class="krow"><span>Выделить всё</span><kbd>⌘</kbd><kbd>A</kbd></div>
+      <div class="kgrp">Файл и панели</div>
+      <div class="krow"><span>Открыть / сохранить</span><kbd>⌘</kbd><kbd>O</kbd><kbd>S</kbd></div>
+      <div class="krow"><span>Сохранить как</span><kbd>⇧</kbd><kbd>⌘</kbd><kbd>S</kbd></div>
+      <div class="krow"><span>Поиск</span><kbd>⌘</kbd><kbd>F</kbd></div>
+      <div class="krow"><span>Спросить Hermes</span><kbd>⌘</kbd><kbd>K</kbd></div>
+      <div class="krow"><span>Эта справка</span><kbd>⌘</kbd><kbd>/</kbd></div>
+      <div class="krow"><span>Закрыть панель</span><kbd>Esc</kbd></div>
+    </div>
+  </div>
+
+  <input type="file" id="filepick" accept=".xlsx,.xlsm,.xls,.csv" hidden>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

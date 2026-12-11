@@ -1,0 +1,13 @@
+Table Sheet
+Copyright 2026 Andrey Samarov
+
+This product includes software developed by third parties:
+
+- pyarrow (Apache License 2.0) — https://arrow.apache.org/
+- fastExcel (MIT License) — https://github.com/ToucanToco/fastexcel
+- python-calamine (MIT License) — https://github.com/dimastbk/python-calamine
+- xlsxwriter (BSD 2-Clause License) — https://github.com/jmcnamara/XlsxWriter
+- openpyxl (MIT License) — https://openpyxl.readthedocs.io/
+- pywebview (BSD 3-Clause License) — https://pywebview.flowrl.com/
+
+Полный текст лицензий распространяемых зависимостей доступен в их репозиториях.

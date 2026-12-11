@@ -1,0 +1,400 @@
+"""HTTP-сервер приложения: API + статика + вызов Hermes."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from . import query
+from .store import Document
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "app" / "web"
+LOCK = threading.RLock()
+STATE: dict = {"doc": None, "cache": query.QueryCache(10)}
+
+
+def doc() -> Document:
+    d = STATE.get("doc")
+    if d is None:
+        raise RuntimeError("файл не открыт")
+    return d
+
+
+def open_document(path: str) -> dict:
+    with LOCK:
+        STATE["doc"] = Document.open(path)
+        STATE["cache"] = query.QueryCache(10)
+        return STATE["doc"].meta()
+
+
+def _kinds(d: Document, sheet_name: str) -> dict[str, str]:
+    s = d.sheet(sheet_name)
+    return {s.column_names[i]: s.kinds[i] for i in range(s.ncols)}
+
+
+def _view(sheet_name, filters, sort_col, direction, q):
+    key = STATE["cache"].key(sheet_name, filters, sort_col, direction, q)
+    hit = STATE["cache"].get(key)
+    if hit is not None:
+        return hit
+    s = doc().sheet(sheet_name)
+    table = query.apply_filters(s, filters, q)
+    table = query.sort_table(table, sort_col, direction)
+    result = {"table": table, "sums": query.sums(table, _kinds(doc(), sheet_name)), "total": table.num_rows}
+    STATE["cache"].put(key, result)
+    return result
+
+
+# ------------------------------------------------------------ Hermes
+PROMPT = """Ты — помощник внутри локального табличного приложения. Ответь на вопрос по данным.
+
+Файл: {path}
+Лист: «{sheet}» — {rows} строк, {ncols} столбцов.
+Столбцы: {schema}
+Текущие фильтры приложения: {filters}
+Применённый поиск: {q}
+
+Данные для расчёта лежат в файле {parquet} (формат parquet, значения уже с учётом правок пользователя).
+Считай на python (pyarrow/pandas) через терминал, не выдумывай числа.
+
+Ответь ОДНИМ JSON-объектом, без markdown и пояснений вне JSON:
+{{"answer": "короткая формулировка результата по-русски",
+  "value": <число или строка или null>,
+  "rows": <сколько строк участвовало или null>,
+  "filters": [{{"col": "имя столбца", "op": "in", "values": ["значение1", "значение2"]}},
+              {{"col": "имя столбца", "op": "between", "values": [lo, hi]}}],
+  "note": "одна строка, если нужно уточнение"}}
+
+filters — только те условия, которые ты применил, чтобы получить ответ (их покажут пользователю как фильтры таблицы).
+"""
+
+
+def _snapshot(d: Document, sheet_name: str) -> str:
+    s = d.sheet(sheet_name)
+    table = pa.Table.from_arrays([s.col(c) for c in range(s.ncols)], names=s.column_names)
+    tmp = Path(tempfile.mkdtemp(prefix="wt-ask-"))
+    pq.write_table(table, tmp / "data.parquet", compression="zstd")
+    return str(tmp / "data.parquet")
+
+
+def _extract_json(text: str):
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(text[start:i + 1])
+                    except json.JSONDecodeError:
+                        break
+        start = text.find("{", start + 1)
+    return None
+
+
+HERMES_CANDIDATES = [
+    Path.home() / ".hermes" / "hermes-agent" / ".hermes" / "bin" / "hermes",
+    Path("/opt/homebrew/bin/hermes"),
+    Path("/usr/local/bin/hermes"),
+    Path.home() / ".local" / "bin" / "hermes",
+    Path.home() / "bin" / "hermes",
+]
+
+
+def hermes_bin() -> str | None:
+    """Ищем hermes CLI: приложение из Finder видит только /usr/bin:/bin."""
+    cached = STATE.get("hermes_bin")
+    if cached and Path(cached).exists():
+        return cached
+    found = shutil.which("hermes")
+    if not found:
+        for c in HERMES_CANDIDATES:
+            if c.exists():
+                found = str(c)
+                break
+    if not found:
+        for pattern in ("*/hermes*/bin/hermes", "*/.hermes/bin/hermes", "*/*/hermes"):
+            hits = sorted(Path.home().glob(pattern))
+            if hits:
+                found = str(hits[0])
+                break
+    if found:
+        STATE["hermes_bin"] = found
+    return found
+
+
+def hermes_env(binary: str) -> dict:
+    env = dict(os.environ)
+    extra = [str(Path(binary).parent), "/opt/homebrew/bin", "/usr/local/bin",
+             str(Path.home() / ".local" / "bin"), "/usr/bin", "/bin"]
+    path = env.get("PATH", "")
+    env["PATH"] = ":".join([p for p in extra if p] + [path])
+    return env
+
+
+def ask_hermes(question: str, sheet_name: str, filters: dict, q: str) -> dict:
+    d = doc()
+    s = d.sheet(sheet_name)
+    schema = ", ".join(f"{s.column_names[i]} ({s.kinds[i]})" for i in range(s.ncols))
+    parquet = _snapshot(d, sheet_name)
+    prompt = PROMPT.format(path=d.path, sheet=s.name, rows=s.nrows, ncols=s.ncols, schema=schema,
+                           filters=json.dumps(filters, ensure_ascii=False), q=q or "нет",
+                           parquet=parquet)
+    prompt += "\nВопрос пользователя: " + question.strip()
+    binary = hermes_bin()
+    if not binary:
+        return {"error": "Hermes CLI не найден — укажите путь в настройках или установите hermes"}
+    t0 = time.time()
+    try:
+        out = subprocess.run(
+            [binary, "chat", "--oneshot", "-Q", "--max-turns", "10", "--run-budget", "150",
+             "--in", str(Path(parquet).parent), "-q", prompt],
+            capture_output=True, text=True, timeout=200, env=hermes_env(binary),
+        )
+    except FileNotFoundError:
+        return {"error": f"Hermes CLI не запустился: {binary}"}
+    except subprocess.TimeoutExpired:
+        return {"error": "Hermes не ответил за 200 секунд"}
+    text = (out.stdout or "") + "\n" + (out.stderr or "")
+    payload = _extract_json(text)
+    if payload is None:
+        return {"error": "не удалось разобрать ответ Hermes", "raw": text[-2000:]}
+    payload["elapsed"] = round(time.time() - t0, 1)
+    payload["filters"] = [f for f in payload.get("filters") or [] if isinstance(f, dict) and f.get("col")]
+    return payload
+
+
+# ------------------------------------------------------------ HTTP
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    server_version = "TableApp/1.0"
+
+    def log_message(self, *args):
+        pass
+
+    # --- утилиты
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, path: Path, ctype: str):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return self._json({"error": "not found"}, 404)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    # --- GET
+    def do_GET(self):
+        u = urlparse(self.path)
+        qs = parse_qs(u.query)
+        try:
+            if u.path in ("/", "/index.html"):
+                return self._file(WEB / "index.html", "text/html; charset=utf-8")
+            if u.path in ("/app.js", "/style.css"):
+                ctype = "application/javascript; charset=utf-8" if u.path.endswith(".js") else "text/css; charset=utf-8"
+                return self._file(WEB / u.path.lstrip("/"), ctype)
+            if u.path == "/api/meta":
+                with LOCK:
+                    return self._json(doc().meta())
+            if u.path == "/api/rows":
+                sheet_name = qs.get("sheet", [None])[0]
+                offset = int(qs.get("offset", ["0"])[0])
+                limit = min(1000, int(qs.get("limit", ["100"])[0]))
+                sort_col = qs.get("sort", [""])[0] or None
+                direction = qs.get("dir", ["asc"])[0]
+                filters = json.loads(qs.get("f", ["{}"])[0] or "{}")
+                q = qs.get("q", [""])[0]
+                with LOCK:
+                    res = _view(sheet_name, filters, sort_col, direction, q)
+                    t = res["table"].slice(offset, limit)
+                    names = t.column_names
+                    cols = {n: t.column(n).to_pylist() for n in names}
+                    rows = [[cols[n][i] for n in names] for i in range(t.num_rows)]
+                    s = doc().sheet(sheet_name)
+                    fx = {}
+                    for (r, c), p in s.patches.items():
+                        if p[0] == "f" and offset <= r < offset + limit:
+                            fx[f"{r - offset},{c}"] = p[1]
+                    return self._json({"total": res["total"], "offset": offset, "rows": rows,
+                                       "sums": res["sums"], "fx": fx, "kind": {n: s.kinds[i] for i, n in enumerate(s.column_names)},
+                                       "dirty": doc().is_dirty()})
+            if u.path == "/api/hermes":
+                binary = hermes_bin()
+                if not binary:
+                    return self._json({"ok": False, "error": "hermes не найден"})
+                try:
+                    out = subprocess.run([binary, "--version"], capture_output=True, text=True,
+                                         timeout=10, env=hermes_env(binary))
+                    ver = (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr) else ""
+                    return self._json({"ok": True, "path": binary, "version": ver})
+                except Exception as e:  # noqa: BLE001
+                    return self._json({"ok": False, "path": binary, "error": str(e)})
+            if u.path == "/api/distinct":
+                sheet_name = qs.get("sheet", [None])[0]
+                col = qs.get("col", [""])[0]
+                with LOCK:
+                    return self._json(query.distinct_values(doc().sheet(sheet_name), col))
+            if u.path == "/api/export":
+                sheet_name = qs.get("sheet", [None])[0]
+                fmt = qs.get("format", ["csv"])[0]
+                filters = json.loads(qs.get("f", ["{}"])[0] or "{}")
+                q = qs.get("q", [""])[0]
+                sort_col = qs.get("sort", [""])[0] or None
+                direction = qs.get("dir", ["asc"])[0]
+                with LOCK:
+                    res = _view(sheet_name, filters, sort_col, direction, q)
+                    delim = ";" if fmt == "csv" else "\t"
+                    import csv as _csv
+                    import io
+                    buf = io.StringIO()
+                    w = _csv.writer(buf, delimiter=delim, lineterminator="\n")
+                    w.writerow(res["table"].column_names)
+                    for r in res["table"].to_pylist():
+                        w.writerow(["" if r[n] is None else r[n] for n in res["table"].column_names])
+                    data = ("\ufeff" + buf.getvalue()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="export.csv"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            return self._json({"error": "not found"}, 404)
+        except Exception as e:  # noqa: BLE001
+            return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    # --- POST
+    def do_POST(self):
+        u = urlparse(self.path)
+        if u.path == "/api/open-upload":
+            name = parse_qs(u.query).get("name", ["upload.xlsx"])[0]
+            name = re.sub(r"[^\w.\-() ]+", "_", name)[-120:]
+            n = int(self.headers.get("Content-Length") or 0)
+            data = self.rfile.read(n)
+            up = Path(tempfile.gettempdir()) / "wbtable-uploads"
+            up.mkdir(parents=True, exist_ok=True)
+            dest = up / name
+            dest.write_bytes(data)
+            try:
+                return self._json(open_document(str(dest)))
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+        try:
+            body = self._body()
+        except Exception as e:  # noqa: BLE001
+            return self._json({"error": f"плохой JSON: {e}"}, 400)
+        try:
+            if u.path == "/api/edit":
+                with LOCK:
+                    val = doc().edit(body["sheet"], int(body["row"]), int(body["col"]), body.get("value"))
+                    STATE["cache"].clear()
+                    return self._json({"value": val, "kind": doc().sheet(body["sheet"]).kinds[int(body["col"])],
+                                       "dirty": doc().is_dirty()})
+            if u.path == "/api/edit-batch":
+                with LOCK:
+                    n = doc().edit_many(body["sheet"], int(body["row"]), int(body["col"]), body.get("rows") or [])
+                    STATE["cache"].clear()
+                    return self._json({"applied": n, "dirty": doc().is_dirty()})
+            if u.path == "/api/undo":
+                with LOCK:
+                    r = doc().undo_last()
+                    STATE["cache"].clear()
+                    return self._json({"changed": r, "dirty": doc().is_dirty()})
+            if u.path == "/api/redo":
+                with LOCK:
+                    r = doc().redo_last()
+                    STATE["cache"].clear()
+                    return self._json({"changed": r, "dirty": doc().is_dirty()})
+            if u.path == "/api/save":
+                with LOCK:
+                    target = body.get("path")
+                    out = doc().save(target)
+                    STATE["cache"] = query.QueryCache(10)
+                    return self._json({"saved": str(out), "dirty": doc().is_dirty()})
+            if u.path == "/api/open":
+                meta = open_document(body["path"])
+                try:
+                    flag = Path.home() / "Library" / "Application Support" / "wbtable" / "reload"
+                    flag.parent.mkdir(parents=True, exist_ok=True)
+                    flag.write_text(str(time.time()))
+                except OSError:
+                    pass
+                return self._json(meta)
+            if u.path == "/api/ask":
+                with LOCK:
+                    payload = ask_hermes(body.get("question", ""), body["sheet"],
+                                         body.get("filters") or {}, body.get("q") or "")
+                return self._json(payload)
+            return self._json({"error": "not found"}, 404)
+        except Exception as e:  # noqa: BLE001
+            return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+def _cell(v):
+    return "" if v is None else str(v)
+
+
+def serve(path: str, port: int = 8767, open_browser: bool = False):
+    meta = open_document(path)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv.daemon_threads = True
+    url = f"http://127.0.0.1:{port}/"
+    print(f"serving {url}  ({meta['name']}, {meta['sheets'][0]['rows']} строк)")
+    if open_browser:
+        import webbrowser
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    p = sys.argv[1] if len(sys.argv) > 1 else ""
+    serve(p, int(sys.argv[2]) if len(sys.argv) > 2 else 8767, open_browser="--open" in sys.argv)

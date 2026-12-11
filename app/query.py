@@ -1,0 +1,177 @@
+"""Запросы к листу: фильтры по значениям, сортировка, суммы, поиск."""
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from .store import Sheet
+
+OPS = ("in", "between", "contains", "notempty", "gt", "gte", "lt", "lte", "eq")
+
+
+def _as_float(v):
+    try:
+        return float(str(v).replace("\u00a0", "").replace(" ", "").replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+def _mask_for(sheet: Sheet, col_idx: int, spec: dict):
+    kind = sheet.kinds[col_idx]
+    col = sheet.col(col_idx)
+    op = spec.get("op")
+
+    if op == "in":
+        vals = spec.get("v") or []
+        if not vals:
+            return None
+        want_null = any(v is None for v in vals)
+        vals = [v for v in vals if v is not None]
+        if kind in ("num", "bool"):
+            nums = [x for x in (_as_float(v) for v in vals) if x is not None]
+            arr = pc.cast(col, pa.float64())
+            m = pc.is_in(arr, value_set=pa.array(nums, pa.float64())) if nums else pc.is_null(arr)
+        elif kind == "date":
+            m = pc.is_in(pc.cast(col, pa.string()), value_set=pa.array([str(v) for v in vals], pa.string()))
+        else:
+            m = pc.is_in(pc.cast(col, pa.string()), value_set=pa.array([str(v) for v in vals], pa.string()))
+        if want_null:
+            m = pc.or_(pc.fill_null(m, False), pc.is_null(col))
+        return m
+
+    if op == "between":
+        lo, hi = (spec.get("v") or [None, None])[:2]
+        arr = pc.cast(col, pa.float64())
+        masks = []
+        if lo not in (None, "", False):
+            x = _as_float(lo)
+            if x is not None:
+                masks.append(pc.greater_equal(arr, x))
+        if hi not in (None, "", False):
+            x = _as_float(hi)
+            if x is not None:
+                masks.append(pc.less_equal(arr, x))
+        if not masks:
+            return None
+        m = masks[0]
+        for x in masks[1:]:
+            m = pc.and_(m, x)
+        return m
+
+    if op == "contains":
+        needle = spec.get("v")
+        if needle in (None, ""):
+            return None
+        text = col if pa.types.is_string(col.type) else pc.cast(col, pa.string())
+        return pc.match_substring(text, str(needle), ignore_case=True)
+
+    if op == "notempty":
+        text = pc.cast(col, pa.string())
+        return pc.and_(pc.is_valid(col), pc.not_equal(pc.fill_null(text, ""), ""))
+
+    if op in ("gt", "gte", "lt", "lte", "eq"):
+        x = _as_float(spec.get("v"))
+        if x is None:
+            return None
+        arr = pc.cast(col, pa.float64())
+        fn = {"gt": pc.greater, "gte": pc.greater_equal, "lt": pc.less,
+              "lte": pc.less_equal, "eq": pc.equal}[op]
+        return fn(arr, x)
+
+    return None
+
+
+def apply_filters(sheet: Sheet, filters: dict[str, dict], q: str = "") -> pa.Table:
+    table = pa.Table.from_arrays([sheet.col(c) for c in range(sheet.ncols)],
+                                 names=sheet.column_names)
+    masks = []
+    for key, spec in (filters or {}).items():
+        try:
+            c = sheet.col_index(key)
+        except KeyError:
+            continue
+        if spec.get("op") not in OPS:
+            continue
+        m = _mask_for(sheet, c, spec)
+        if m is not None:
+            masks.append(pc.fill_null(m, False))
+    if q:
+        subs = []
+        for c in range(sheet.ncols):
+            if sheet.kinds[c] == "text":
+                subs.append(pc.fill_null(pc.match_substring(sheet.col(c), q, ignore_case=True), False))
+        if subs:
+            m = subs[0]
+            for x in subs[1:]:
+                m = pc.or_(m, x)
+            masks.append(m)
+    if not masks:
+        return table
+    m = masks[0]
+    for x in masks[1:]:
+        m = pc.and_(m, x)
+    return table.filter(pc.fill_null(m, False))
+
+
+def sort_table(table: pa.Table, col: str | None, direction: str = "asc") -> pa.Table:
+    if not col or col not in table.column_names:
+        return table
+    idx = pc.sort_indices(table, sort_keys=[(col, "ascending" if direction != "desc" else "descending")],
+                          null_placement="at_end")
+    return table.take(idx)
+
+
+def sums(table: pa.Table, kinds: dict[str, str]) -> dict[str, float | None]:
+    out = {}
+    for name, kind in kinds.items():
+        if kind != "num":
+            continue
+        try:
+            out[name] = pc.sum(pc.cast(table.column(name), pa.float64())).as_py()
+        except Exception:
+            out[name] = None
+    return out
+
+
+def distinct_values(sheet: Sheet, col: str, limit: int = 5000) -> dict:
+    idx = sheet.col_index(col)
+    # значения показываем из всего столбца (без фильтра этого столбца)
+    table = pa.Table.from_arrays([sheet.col(c) for c in range(sheet.ncols)],
+                                 names=sheet.column_names)
+    vc = pc.value_counts(table.column(col))
+    rows = vc.to_pylist()
+    rows.sort(key=lambda d: (-d["counts"], str(d["values"])))
+    total = len(rows)
+    return {"values": rows[:limit], "total": total, "truncated": total > limit, "kind": sheet.kinds[idx]}
+
+
+class QueryCache:
+    def __init__(self, size: int = 8):
+        self.size = size
+        self.data: dict[str, Any] = {}
+        self.order: list[str] = []
+        self.lock = threading.Lock()
+
+    def key(self, sheet: str, filters: dict, sort_col, direction, q) -> str:
+        return json.dumps([sheet, filters, sort_col, direction, q], sort_keys=True, ensure_ascii=False)
+
+    def get(self, k):
+        with self.lock:
+            return self.data.get(k)
+
+    def clear(self):
+        with self.lock:
+            self.data.clear()
+            self.order.clear()
+
+    def put(self, k, v):
+        with self.lock:
+            self.data[k] = v
+            self.order.append(k)
+            while len(self.order) > self.size:
+                old = self.order.pop(0)
+                self.data.pop(old, None)

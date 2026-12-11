@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+data/cache/
+data/*.parquet
+data/*.json
+shots/
+*.log
+.pytest_cache/
+.ruff_cache/
+*.bak
+*.xlsx.bak
