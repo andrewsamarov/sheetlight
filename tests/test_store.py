@@ -137,3 +137,11 @@ def test_empty_first_sheet_not_opened_when_small(tmp_path):
     doc = Document.open(path)
     # мало строк (<10) — остаёмся на первом листе
     assert doc.sheets[doc.default_sheet_index()].name == "Титул"
+
+def test_edit_after_save_does_not_crash(sample_xlsx, tmp_path):
+    """После сохранения таблица пересобрана из Arrow — правка должна работать."""
+    doc = Document.open(sample_xlsx)
+    doc.save(tmp_path / "after_save.xlsx")
+    doc.edit(doc.sheets[0].name, 0, 0, "правка после сохранения")
+    assert doc.sheets[0].value(0, 0) == "правка после сохранения"
+    assert doc.is_dirty() is True
