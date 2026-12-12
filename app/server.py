@@ -38,7 +38,14 @@ def busy() -> bool:
     return bool(STATE.get("loading"))
 
 
-def _load_full(path: str, gen: int) -> None:
+def _restore(previous) -> None:
+    """Неудачное открытие не должно оставлять приложение без документа."""
+    if previous is not None:
+        with LOCK:
+            STATE["doc"] = previous
+
+
+def _load_full(path: str, gen: int, previous=None) -> None:
     """Полный разбор в фоне: пока он идёт, UI работает с предпросмотром."""
     try:
         loaded = Document.open(path)
@@ -47,6 +54,8 @@ def _load_full(path: str, gen: int) -> None:
             if STATE.get("gen") == gen:
                 STATE["loading"] = False
                 STATE["error"] = f"{type(e).__name__}: {e}"
+                if previous is not None:
+                    STATE["doc"] = previous
         return
     with LOCK:
         if STATE.get("gen") != gen:   # файл успели открыть другой — этот результат не нужен
@@ -59,6 +68,7 @@ def _load_full(path: str, gen: int) -> None:
 
 def open_document(path: str) -> dict:
     with LOCK:
+        previous = STATE.get("doc")
         STATE["cache"] = query.QueryCache(10)
         STATE["error"] = None
         STATE["doc"] = None
@@ -70,15 +80,21 @@ def open_document(path: str) -> dict:
     except Exception:  # noqa: BLE001 — предпросмотр не обязателен
         preview = None
     if preview is None:
-        with LOCK:
-            try:
-                STATE["doc"] = Document.open(path)
-            finally:
+        try:
+            loaded = Document.open(path)
+        except Exception as e:  # noqa: BLE001
+            with LOCK:
+                STATE["doc"] = previous
                 STATE["loading"] = False
-        return doc().meta()
+                STATE["error"] = f"{type(e).__name__}: {e}"
+            raise
+        with LOCK:
+            STATE["doc"] = loaded
+            STATE["loading"] = False
+        return loaded.meta()
     with LOCK:
         STATE["doc"] = preview
-    threading.Thread(target=_load_full, args=(str(path), gen), daemon=True).start()
+    threading.Thread(target=_load_full, args=(str(path), gen, previous), daemon=True).start()
     return preview.meta()
 
 
@@ -493,8 +509,15 @@ def _cell(v):
     return "" if v is None else str(v)
 
 
-def serve(path: str, port: int = 8767, open_browser: bool = False):
-    meta = open_document(path)
+def serve(path: str | None = None, port: int = 8767, open_browser: bool = False):
+    if path:
+        meta = open_document(path)
+    else:
+        with LOCK:
+            STATE["doc"] = Document.empty()
+            STATE["loading"] = False
+            STATE["error"] = None
+        meta = STATE["doc"].meta()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"

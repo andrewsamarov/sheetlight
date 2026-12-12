@@ -354,6 +354,14 @@ class Document:
         doc.preview = True
         return doc
 
+    @classmethod
+    def empty(cls, title: str = "Лист1", columns=("Столбец 1", "Столбец 2")) -> Document:
+        """Пустой документ: приложение открывается без файла, а не молча выходит."""
+        doc = cls(Path.cwd() / "Без имени.xlsx")
+        table = pa.table({name: pa.array([], type=pa.string()) for name in columns})
+        doc.sheets.append(Sheet(doc, title, table, ["text"] * len(columns)))
+        return doc
+
     def _cache_key(self, sheet_name: str, suffix="parquet") -> Path:
         st = self.path.stat()
         h = hashlib.sha1(f"v3|{self.path}|{st.st_size}|{st.st_mtime_ns}|{sheet_name}".encode()).hexdigest()[:16]

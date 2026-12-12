@@ -190,7 +190,7 @@ def _release_memory() -> None:
 class QueryCache:
     """LRU по числу результатов и по суммарной памяти (иначе 8 копий листа = ГиБ)."""
 
-    def __init__(self, size: int = 8, budget_bytes: int = 256 * 1024 * 1024):
+    def __init__(self, size: int = 6, budget_bytes: int = 128 * 1024 * 1024):
         self.size = size
         self.budget = budget_bytes
         self.data: dict[str, Any] = {}

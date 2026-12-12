@@ -227,17 +227,18 @@ def main():
 
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     path = Path(args[0]).expanduser().resolve() if args else last_path()
-    if path is None or not path.exists():
-        path = pick_file()
-        if path is None:
-            print("файл не выбран — выходим")
-            return
-    remember(path)
+    if path is not None and not path.exists():
+        path = None
+    if path is None and sys.platform == "darwin":
+        path = pick_file()          # на остальных ОС сразу пустая таблица
+    if path is not None:
+        remember(path)
 
     from . import server
 
     port = free_port()
-    th = threading.Thread(target=server.serve, args=(str(path), port, False), daemon=True)
+    th = threading.Thread(target=server.serve, args=(None if path is None else str(path), port, False),
+                          daemon=True)
     th.start()
     if not wait_http(port):
         print("сервер не поднялся")
