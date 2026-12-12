@@ -122,6 +122,14 @@ async function setSheet(name) {
 
 function fmtKey() { return "fmt:" + ((S.meta && S.meta.path) || "") + ":" + S.sheet; }
 
+function cellsWord(n) {
+  const a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return "ячеек";
+  if (b === 1) return "ячейка";
+  if (b >= 2 && b <= 4) return "ячейки";
+  return "ячеек";
+}
+
 function currentFormats() {
   return Object.keys(S.formats).length ? { [S.sheet]: { ...S.formats } } : {};
 }
@@ -763,7 +771,35 @@ async function pasteAt(r, c) {
   const rows = text.replace(/\r/g, "").split("\n").filter((l, i, arr) => !(l === "" && i === arr.length - 1))
     .map((l) => l.split("\t"));
   const res = await jpost("/api/edit-batch", { sheet: S.sheet, row: r, col: c, rows });
-  toast(`Вставлено: ${res.applied} ячеек`);
+  toast(`Вставлено: ${res.applied} ${cellsWord(res.applied)}`);
+  S.pages.clear();
+  await reload();
+}
+
+/* Заполнить вниз/вправо: значение крайней ячейки размножается по выделению. */
+async function fillSelection(dir) {
+  if (S.meta && S.meta.preview) { toast("Файл ещё загружается"); return; }
+  const a = S.anchor || S.sel;
+  const r1 = Math.min(a.r, S.sel.r), r2 = Math.max(a.r, S.sel.r);
+  const c1 = Math.min(a.c, S.sel.c), c2 = Math.max(a.c, S.sel.c);
+  if (r1 === r2 && c1 === c2) { toast("Выделите диапазон: откуда тянуть и куда"); return; }
+  const j = await api("/api/rows?" + params(r1, r2 - r1 + 1));
+  const block = j.rows || [];
+  if (!block.length) return;
+  const rows = [];
+  if (dir === "down") {
+    const src = block[0];
+    for (let i = 1; i < block.length; i++) rows.push(src.slice(c1, c2 + 1));
+    const res = await jpost("/api/edit-batch", { sheet: S.sheet, row: r1 + 1, col: c1, rows });
+    toast(`Заполнено вниз: ${res.applied} ${cellsWord(res.applied)}`);
+  } else {
+    for (const row of block) {
+      const value = row[c1];
+      rows.push(new Array(c2 - c1 + 1).fill(value));
+    }
+    const res = await jpost("/api/edit-batch", { sheet: S.sheet, row: r1, col: c1, rows });
+    toast(`Заполнено вправо: ${res.applied} ${cellsWord(res.applied)}`);
+  }
   S.pages.clear();
   await reload();
 }
@@ -868,6 +904,8 @@ function wireEvents() {
     else if (act === "export-csv") location.href = "/api/export?" + params(0, 1) + "&format=csv";
     else if (act === "export-tsv") location.href = "/api/export?" + params(0, 1) + "&format=tsv";
     else if (act === "hideempty") { S.hideEmpty = !S.hideEmpty; applyVisibility(); }
+    else if (act === "fill-down") fillSelection("down");
+    else if (act === "fill-right") fillSelection("right");
     else if (act === "keys") toggleKeys();
     else if (act && act.startsWith("fmt-")) setFormat(act.slice(4));
   });
@@ -1062,6 +1100,8 @@ function onKey(e) {
   }
   if (inField) return;
 
+  if (meta && e.key.toLowerCase() === "d") { e.preventDefault(); fillSelection("down"); return; }
+  if (meta && e.key.toLowerCase() === "r") { e.preventDefault(); fillSelection("right"); return; }
   if (meta && e.key.toLowerCase() === "c") { e.preventDefault(); copySelection(); return; }
   if (meta && e.key.toLowerCase() === "v") { e.preventDefault(); pasteAt(S.sel.r, S.sel.c); return; }
   if (meta && e.key.toLowerCase() === "a") {
