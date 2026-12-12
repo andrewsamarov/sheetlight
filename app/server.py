@@ -392,6 +392,23 @@ class Handler(BaseHTTPRequestHandler):
                     n = doc().edit_many(body["sheet"], int(body["row"]), int(body["col"]), body.get("rows") or [])
                     STATE["cache"].clear()
                     return self._json({"applied": n, "dirty": doc().is_dirty()})
+            if u.path in ("/api/insert-rows", "/api/delete-rows", "/api/insert-cols", "/api/delete-cols"):
+                with LOCK:
+                    sheet_name = body["sheet"]
+                    at = int(body.get("at", 0))
+                    count = int(body.get("count", 1))
+                    if u.path == "/api/insert-rows":
+                        n = doc().insert_rows(sheet_name, at, count)
+                    elif u.path == "/api/delete-rows":
+                        n = doc().delete_rows(sheet_name, at, count)
+                    elif u.path == "/api/insert-cols":
+                        n = doc().insert_columns(sheet_name, at, count)
+                    else:
+                        n = doc().delete_columns(sheet_name, at, count)
+                    STATE["cache"] = query.QueryCache(10)
+                    s = doc().sheet(sheet_name)
+                    return self._json({"changed": n, "rows": s.nrows, "cols": s.ncols,
+                                       "dirty": doc().is_dirty(), "structural": doc().structural})
             if u.path == "/api/undo":
                 with LOCK:
                     r = doc().undo_last()

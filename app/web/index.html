@@ -23,6 +23,11 @@
         <button data-act="export-csv">Экспорт CSV (;)</button>
         <button data-act="export-tsv">Экспорт TSV</button>
         <div class="div"></div>
+        <button data-act="insert-row">Вставить строку выше</button>
+        <button data-act="delete-rows">Удалить строки</button>
+        <button data-act="insert-col">Вставить столбец слева</button>
+        <button data-act="delete-col">Удалить столбец</button>
+        <div class="div"></div>
         <button data-act="fill-down">Заполнить вниз<span class="hint">⌘D</span></button>
         <button data-act="fill-right">Заполнить вправо<span class="hint">⌘R</span></button>
         <div class="div"></div>
@@ -92,6 +97,16 @@
         </button>
       </div>
       <div class="hintline"><span><b>Enter</b> — отправить</span><span><b>⇧Enter</b> — новая строка</span></div>
+    </div>
+  </div>
+
+  <div class="modal" id="modal">
+    <div class="mbox">
+      <div class="mtext" id="mtext"></div>
+      <div class="macts">
+        <button class="btn" id="mNo">Отмена</button>
+        <button class="btn primary" id="mYes">Продолжить</button>
+      </div>
     </div>
   </div>
 

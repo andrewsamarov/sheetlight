@@ -145,3 +145,59 @@ def test_edit_after_save_does_not_crash(sample_xlsx, tmp_path):
     doc.edit(doc.sheets[0].name, 0, 0, "правка после сохранения")
     assert doc.sheets[0].value(0, 0) == "правка после сохранения"
     assert doc.is_dirty() is True
+
+
+def test_insert_and_delete_rows_shift_data(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    doc.edit(s.name, 0, 0, "правка")
+    doc.insert_rows(s.name, 0, 2)
+    assert doc.sheets[0].nrows == 7
+    assert doc.sheets[0].raw(2, 0) == "правка"      # правка уехала вниз на 2
+    doc.delete_rows(s.name, 0, 2)
+    assert doc.sheets[0].nrows == 5
+    assert doc.sheets[0].raw(0, 0) == "правка"
+    assert doc.structural is True
+
+
+def test_delete_rows_drops_patch_inside_range(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    doc.edit(s.name, 1, 0, "удалится")
+    doc.delete_rows(s.name, 1, 1)
+    assert doc.sheets[0].raw(1, 0) == "Сыворотка"
+
+
+def test_insert_and_delete_columns(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    doc.insert_columns(s.name, 1, 1)
+    names = doc.sheets[0].column_names
+    assert names[1] == "Столбец 2"
+    assert names[2] == "Категория"
+    doc.delete_columns(s.name, 1, 1)
+    assert doc.sheets[0].column_names[1] == "Категория"
+
+
+def test_structural_save_rewrites_values(sample_xlsx, tmp_path):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    doc.insert_rows(s.name, 0, 1)
+    doc.edit(s.name, 1, 0, "после вставки")
+    out = tmp_path / "rewritten.xlsx"
+    doc.save(target=out, backup=False)
+    import openpyxl
+
+    wb = openpyxl.load_workbook(out)
+    ws = wb["Данные"]
+    assert ws.cell(row=3, column=1).value == "после вставки"
+    assert ws.cell(row=4, column=1).value == "Тоник"
+    wb.close()

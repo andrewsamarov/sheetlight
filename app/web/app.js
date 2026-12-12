@@ -776,6 +776,46 @@ async function pasteAt(r, c) {
   await reload();
 }
 
+/* Простое подтверждение в приложении: confirm() в webview не показывается. */
+function askConfirm(text, yes = "Продолжить") {
+  return new Promise((resolve) => {
+    const modal = $("#modal");
+    $("#mtext").textContent = text;
+    $("#mYes").textContent = yes;
+    const done = (v) => { modal.classList.remove("show"); resolve(v); };
+    $("#mYes").onclick = () => done(true);
+    $("#mNo").onclick = () => done(false);
+    modal.classList.add("show");
+  });
+}
+
+const STRUCT_WARN = "Структурное изменение перезаписывает лист целиком при сохранении: " +
+  "оформление, объединённые ячейки и диаграммы могут не сохраниться. Продолжить?";
+
+async function structuralOp(kind) {
+  if (S.meta && S.meta.preview) { toast("Файл ещё загружается"); return; }
+  const a = S.anchor || S.sel;
+  const r1 = Math.min(a.r, S.sel.r), r2 = Math.max(a.r, S.sel.r);
+  const c1 = Math.min(a.c, S.sel.c), c2 = Math.max(a.c, S.sel.c);
+  const plan = {
+    "insert-row": { url: "/api/insert-rows", body: { at: r1, count: 1 }, msg: "Строка вставлена" },
+    "delete-rows": { url: "/api/delete-rows", body: { at: r1, count: r2 - r1 + 1 }, msg: `Удалено строк: ${r2 - r1 + 1}` },
+    "insert-col": { url: "/api/insert-cols", body: { at: c1, count: 1 }, msg: "Столбец вставлен" },
+    "delete-col": { url: "/api/delete-cols", body: { at: c1, count: c2 - c1 + 1 }, msg: `Удалено столбцов: ${c2 - c1 + 1}` },
+  }[kind];
+  if (!plan) return;
+  if (!(await askConfirm(STRUCT_WARN, "Продолжить"))) return;
+  try {
+    const res = await jpost(plan.url, { sheet: S.sheet, ...plan.body });
+    S.meta = await api("/api/meta");
+    await setSheet(S.sheet);
+    toast(plan.msg);
+    renderStatus();
+  } catch (e) {
+    toast("Не получилось: " + e.message);
+  }
+}
+
 /* Заполнить вниз/вправо: значение крайней ячейки размножается по выделению. */
 async function fillSelection(dir) {
   if (S.meta && S.meta.preview) { toast("Файл ещё загружается"); return; }
@@ -904,6 +944,10 @@ function wireEvents() {
     else if (act === "export-csv") location.href = "/api/export?" + params(0, 1) + "&format=csv";
     else if (act === "export-tsv") location.href = "/api/export?" + params(0, 1) + "&format=tsv";
     else if (act === "hideempty") { S.hideEmpty = !S.hideEmpty; applyVisibility(); }
+    else if (act === "insert-row") structuralOp("insert-row");
+    else if (act === "delete-rows") structuralOp("delete-rows");
+    else if (act === "insert-col") structuralOp("insert-col");
+    else if (act === "delete-col") structuralOp("delete-col");
     else if (act === "fill-down") fillSelection("down");
     else if (act === "fill-right") fillSelection("right");
     else if (act === "keys") toggleKeys();

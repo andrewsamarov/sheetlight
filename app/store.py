@@ -319,6 +319,7 @@ class Document:
         self.redo: list[tuple] = []
         self.dirty = False
         self.preview = False
+        self.structural = False
         self.loaded_at = time.time()
 
     # --- загрузка
@@ -593,6 +594,81 @@ class Document:
         self.redo.clear()
         self.dirty = False
 
+    # --- структурные правки (сохраняются только полной перезаписью)
+    def _hollow_like(self, table: pa.Table, count: int) -> pa.Table:
+        return pa.table({name: pa.nulls(count, type=table.column(name).type)
+                         for name in table.column_names})
+
+    def insert_rows(self, sheet_name: str, at: int, count: int = 1) -> int:
+        s = self.sheet(sheet_name)
+        at = max(0, min(at, s.nrows))
+        count = max(1, int(count))
+        table = s.table
+        s.table = pa.concat_tables([table.slice(0, at), self._hollow_like(table, count), table.slice(at)])
+        s.patches = {((r + count if r >= at else r), c): p for (r, c), p in s.patches.items()}
+        self._after_structure(s)
+        return count
+
+    def delete_rows(self, sheet_name: str, at: int, count: int = 1) -> int:
+        s = self.sheet(sheet_name)
+        count = max(1, int(count))
+        at = max(0, min(at, max(0, s.nrows - count)))
+        table = s.table
+        s.table = pa.concat_tables([table.slice(0, at), table.slice(at + count)])
+        patches = {}
+        for (r, c), p in s.patches.items():
+            if at <= r < at + count:
+                continue
+            patches[(r - count if r >= at + count else r, c)] = p
+        s.patches = patches
+        self._after_structure(s)
+        return count
+
+    def insert_columns(self, sheet_name: str, at: int, count: int = 1) -> int:
+        s = self.sheet(sheet_name)
+        at = max(0, min(at, s.ncols))
+        count = max(1, int(count))
+        table = s.table
+        empty = self._hollow_like(table, table.num_rows)
+        names = list(table.column_names)
+        cols = [table.column(i) for i in range(table.num_columns)]
+        kinds = list(s.kinds)
+        new_names, new_cols, new_kinds = [], [], []
+        for i in range(count):
+            base = f"Столбец {at + i + 1}"
+            name, k = base, 1
+            while name in names or name in new_names:
+                k += 1
+                name = f"{base} ({k})"
+            new_names.append(name)
+            new_cols.append(empty.column(0))
+            new_kinds.append("text")
+        s.table = pa.table({n: c for n, c in zip(names[:at] + new_names + names[at:],
+                                                 cols[:at] + new_cols + cols[at:])})
+        s.kinds = kinds[:at] + new_kinds + kinds[at:]
+        s.patches = {(r, c + count if c >= at else c): p for (r, c), p in s.patches.items()}
+        self._after_structure(s)
+        return count
+
+    def delete_columns(self, sheet_name: str, at: int, count: int = 1) -> int:
+        s = self.sheet(sheet_name)
+        count = max(1, min(int(count), s.ncols - at))
+        keep = [i for i in range(s.ncols) if not (at <= i < at + count)]
+        s.table = s.table.select(keep)
+        s.kinds = [s.kinds[i] for i in keep]
+        s.patches = {(r, c - count if c >= at + count else c): p
+                     for (r, c), p in s.patches.items() if not (at <= c < at + count)}
+        self._after_structure(s)
+        return count
+
+    def _after_structure(self, s: Sheet) -> None:
+        s._cols.clear()
+        s._fcache.clear()
+        s._sums = None
+        self.structural = True
+        self.dirty = True
+        self.redo.clear()
+
     def save(self, target=None, backup=True, formats: dict | None = None) -> Path:
         import xlsxwriter
 
@@ -603,7 +679,8 @@ class Document:
 
         changes, kinds = self._collect_changes()
         can_patch = (
-            bool(changes)
+            not self.structural
+            and bool(changes)
             and self.path.suffix.lower() in (".xlsx", ".xlsm", ".xltx")
             and self.path.exists()
         )
