@@ -812,7 +812,13 @@ async function runReplace() {
   await reload();
   if (S.meta) S.meta.dirty = res.dirty;
   showFileName();
-  toast(res.changed ? `Заменено: ${res.changed} ${cellsWord(res.changed)}` : "Совпадений нет");
+  if (res.changed) {
+    toast(`Заменено: ${res.changed} ${cellsWord(res.changed)}` + (res.skipped ? ` · пропущено ${res.skipped}` : ""));
+  } else if (res.skipped) {
+    toast(`Найдено чисел: ${res.skipped} — замена должна быть числом`);
+  } else {
+    toast("Совпадений нет");
+  }
 }
 
 /* Простое подтверждение в приложении: confirm() в webview не показывается. */

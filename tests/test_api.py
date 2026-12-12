@@ -147,3 +147,16 @@ def test_replace_changes_matching_cells(api):
     assert any("Крем-тест" in v for v in values)
     # регистр учитывается, когда просят
     assert post_json(api, "/api/replace", {"sheet": "Данные", "find": "крем", "replace": "x", "case": True})["changed"] == 0
+
+
+def test_replace_numbers_in_numeric_columns(api):
+    res = post_json(api, "/api/replace", {"sheet": "Данные", "find": "1234,5", "replace": "999"})
+    assert res["changed"] == 1 and res["skipped"] == 0
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=10)
+    prices = [row[2] for row in data["rows"]]
+    assert 999.0 in prices and 1234.5 not in prices
+
+
+def test_replace_number_with_text_is_reported_not_silent(api):
+    res = post_json(api, "/api/replace", {"sheet": "Данные", "find": "890", "replace": "дорого"})
+    assert res["changed"] == 0 and res["skipped"] == 1
