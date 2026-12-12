@@ -160,3 +160,16 @@ def test_replace_numbers_in_numeric_columns(api):
 def test_replace_number_with_text_is_reported_not_silent(api):
     res = post_json(api, "/api/replace", {"sheet": "Данные", "find": "890", "replace": "дорого"})
     assert res["changed"] == 0 and res["skipped"] == 1
+
+
+def test_rows_follow_sort_order(api):
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=5, sort="Цена", dir="desc")
+    prices = [r[2] for r in data["rows"] if r[2] is not None]
+    assert prices == sorted(prices, reverse=True)
+
+
+def test_second_page_stays_sorted(api):
+    first = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=2, sort="Цена", dir="asc")
+    rest = get_json(api, "/api/rows", sheet="Данные", offset=2, limit=2, sort="Цена", dir="asc")
+    chain = [r[2] for r in first["rows"] + rest["rows"] if r[2] is not None]
+    assert chain == sorted(chain)

@@ -100,3 +100,23 @@ def test_multi_sort_by_two_keys(sample_xlsx):
     assert cats[0] == "Гигиена"
     # внутри «Гигиена» цена по убыванию
     assert prices[0] >= (prices[1] or 0)
+
+
+def test_sort_order_is_indices_not_a_copy(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    order = query.sort_order(s.table, "Цена", "desc")
+    assert order is not None and len(order) == s.nrows
+    assert order.nbytes <= s.nrows * 8            # индексы, а не копия таблицы
+    assert query.sort_order(s.table, None, "asc") is None
+
+
+def test_query_cache_evicts_by_memory_budget():
+    cache = query.QueryCache(size=10, budget_bytes=10)
+    cache.put("a", {"weight": 8})
+    cache.put("b", {"weight": 8})
+    assert cache.get("a") is None                 # вылетело по бюджету
+    assert cache.get("b") is not None
+    assert cache.used <= 10 or len(cache.order) == 1

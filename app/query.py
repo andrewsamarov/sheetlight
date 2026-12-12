@@ -86,6 +86,8 @@ def _mask_for(sheet: Sheet, col_idx: int, spec: dict):
 
 
 def apply_filters(sheet: Sheet, filters: dict[str, dict], q: str = "") -> pa.Table:
+    if not filters and not q and not sheet.patches:
+        return sheet.table                      # без правок и фильтров копия не нужна
     table = pa.Table.from_arrays([sheet.col(c) for c in range(sheet.ncols)],
                                  names=sheet.column_names)
     masks = []
@@ -115,6 +117,22 @@ def apply_filters(sheet: Sheet, filters: dict[str, dict], q: str = "") -> pa.Tab
     for x in masks[1:]:
         m = pc.and_(m, x)
     return table.filter(pc.fill_null(m, False))
+
+
+def sort_order(table: pa.Table, col: str | None, direction: str = "asc",
+               sorts: list[dict] | None = None) -> pa.Array | None:
+    """Индексы сортировки вместо копии таблицы: 143k строк — это 1 МБ, а не 300."""
+    keys = []
+    if sorts:
+        for s in sorts:
+            name = s.get("col")
+            if name in table.column_names:
+                keys.append((name, "descending" if s.get("dir") == "desc" else "ascending"))
+    elif col and col in table.column_names:
+        keys.append((col, "ascending" if direction != "desc" else "descending"))
+    if not keys:
+        return None
+    return pc.sort_indices(table, sort_keys=keys, null_placement="at_end")
 
 
 def sort_table(table: pa.Table, col: str | None, direction: str = "asc",
@@ -159,12 +177,30 @@ def distinct_values(sheet: Sheet, col: str, limit: int = 5000) -> dict:
     return {"values": rows[:limit], "total": total, "truncated": total > limit, "kind": sheet.kinds[idx]}
 
 
+def _release_memory() -> None:
+    """Arrow/jemalloc не отдаёт освобождённые блоки ОС сам — просим явно."""
+    try:
+        import pyarrow as pa
+
+        pa.default_memory_pool().release_unused()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class QueryCache:
-    def __init__(self, size: int = 8):
+    """LRU по числу результатов и по суммарной памяти (иначе 8 копий листа = ГиБ)."""
+
+    def __init__(self, size: int = 8, budget_bytes: int = 256 * 1024 * 1024):
         self.size = size
+        self.budget = budget_bytes
         self.data: dict[str, Any] = {}
+        self.sizes: dict[str, int] = {}
         self.order: list[str] = []
         self.lock = threading.Lock()
+
+    @property
+    def used(self) -> int:
+        return sum(self.sizes.values())
 
     def key(self, sheet: str, filters: dict, sort_col, direction, q, sorts=None) -> str:
         return json.dumps([sheet, filters, sort_col, direction, q, sorts], sort_keys=True, ensure_ascii=False)
@@ -176,12 +212,24 @@ class QueryCache:
     def clear(self):
         with self.lock:
             self.data.clear()
+            self.sizes.clear()
             self.order.clear()
 
     def put(self, k, v):
+        weight = int(v.get("weight", 0)) if isinstance(v, dict) else 0
         with self.lock:
+            if k in self.data:
+                self.order.remove(k)
             self.data[k] = v
+            self.sizes[k] = weight
             self.order.append(k)
-            while len(self.order) > self.size:
+            dropped = False
+            while self.order and (len(self.order) > self.size or self.used > self.budget):
+                if len(self.order) == 1:
+                    break                      # единственный результат не выбрасываем
                 old = self.order.pop(0)
                 self.data.pop(old, None)
+                self.sizes.pop(old, None)
+                dropped = True
+        if dropped:
+            _release_memory()

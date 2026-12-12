@@ -94,8 +94,12 @@ def _view(sheet_name, filters, sort_col, direction, q, sorts=None):
         return hit
     s = doc().sheet(sheet_name)
     table = query.apply_filters(s, filters, q)
-    table = query.sort_table(table, sort_col, direction, sorts)
-    result = {"table": table, "sums": query.sums(table, _kinds(doc(), sheet_name)), "total": table.num_rows}
+    order = query.sort_order(table, sort_col, direction, sorts)
+    weight = 0 if table is s.table else int(table.nbytes)
+    if order is not None:
+        weight += int(order.nbytes)
+    result = {"table": table, "order": order, "weight": weight,
+              "sums": query.sums(table, _kinds(doc(), sheet_name)), "total": table.num_rows}
     STATE["cache"].put(key, result)
     return result
 
@@ -300,7 +304,9 @@ class Handler(BaseHTTPRequestHandler):
                 sorts = json.loads(sorts_raw) if sorts_raw else None
                 with LOCK:
                     res = _view(sheet_name, filters, sort_col, direction, q, sorts)
-                    t = res["table"].slice(offset, limit)
+                    order = res.get("order")
+                    t = res["table"].take(order.slice(offset, limit)) if order is not None \
+                        else res["table"].slice(offset, limit)
                     names = t.column_names
                     cols = {n: t.column(n).to_pylist() for n in names}
                     rows = [[cols[n][i] for n in names] for i in range(t.num_rows)]
@@ -342,9 +348,10 @@ class Handler(BaseHTTPRequestHandler):
                     import io
                     buf = io.StringIO()
                     w = _csv.writer(buf, delimiter=delim, lineterminator="\n")
-                    w.writerow(res["table"].column_names)
-                    for r in res["table"].to_pylist():
-                        w.writerow(["" if r[n] is None else r[n] for n in res["table"].column_names])
+                    src = res["table"] if res.get("order") is None else res["table"].take(res["order"])
+                    w.writerow(src.column_names)
+                    for r in src.to_pylist():
+                        w.writerow(["" if r[n] is None else r[n] for n in src.column_names])
                     data = ("\ufeff" + buf.getvalue()).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
