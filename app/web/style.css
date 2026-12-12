@@ -158,10 +158,11 @@ body.drawer-open .drawer{display:flex}
 .spinner{width:14px;height:14px;border:2px solid #d7dbe0;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;vertical-align:-2px}
 
 /* bottom */
-.bottom{grid-column:1;display:flex;align-items:center;gap:10px;padding:0 10px;border-top:1px solid var(--line);background:#fbfbfd;font-size:12px;color:var(--muted)}
-.tabs{display:flex;gap:3px;align-items:flex-end;height:100%}
-.tab{padding:3px 10px;border-radius:6px 6px 0 0;color:#3c4043;font-size:12px;cursor:pointer;border:1px solid transparent;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tab.active{background:#fff;border-color:var(--line);border-bottom-color:#fff;font-weight:600}
+.bottom{grid-column:1;height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border-top:1px solid var(--line);background:#fbfbfd;font-size:12px;color:var(--muted);overflow:hidden}
+.tabs{display:flex;gap:3px;align-items:center;min-width:0;overflow:hidden}
+.tab{padding:3px 10px;border-radius:6px;color:#3c4043;font-size:12px;line-height:16px;cursor:pointer;border:1px solid transparent;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab:hover{background:#f1f3f4}
+.tab.active{background:#fff;border-color:var(--line);font-weight:600;color:#202124}
 .status{margin-left:auto;display:flex;gap:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .status b{color:#202124}
 .toast{position:fixed;bottom:42px;left:50%;transform:translate(-50%,8px);background:#1c1c1e;color:#fff;font-size:12px;
