@@ -38,6 +38,7 @@
         <button data-act="fmt-pct">Формат столбца: процент</button>
         <button data-act="fmt-date">Формат столбца: дата</button>
         <button data-act="fmt-auto">Формат столбца: как есть</button>
+        <button data-act="replace">Найти и заменить<span class="hint">⌘H</span></button>
         <button data-act="keys">Горячие клавиши<span class="hint">⌘/</span></button>
       </div>
     </div>
@@ -97,6 +98,15 @@
         </button>
       </div>
       <div class="hintline"><span><b>Enter</b> — отправить</span><span><b>⇧Enter</b> — новая строка</span></div>
+    </div>
+  </div>
+
+  <div class="pop" id="popReplace">
+    <div class="rrow"><input id="rFind" placeholder="Найти" autocomplete="off"><input id="rRep" placeholder="Заменить на" autocomplete="off"></div>
+    <label class="rchk"><input type="checkbox" id="rCase"> Учитывать регистр</label>
+    <div class="racts">
+      <button class="btn" id="rCancel">Отмена</button>
+      <button class="btn primary" id="rAll">Заменить все</button>
     </div>
   </div>
 

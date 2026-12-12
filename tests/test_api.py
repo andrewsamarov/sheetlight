@@ -138,3 +138,12 @@ def test_ask_lite_sum_with_filter(api):
 def test_ask_lite_count(api):
     res = post_json(api, "/api/ask-lite", {"sheet": "Данные", "question": "сколько строк"})
     assert res["value"] == 5
+
+def test_replace_changes_matching_cells(api):
+    res = post_json(api, "/api/replace", {"sheet": "Данные", "find": "Крем", "replace": "Крем-тест"})
+    assert res["changed"] >= 1
+    data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=10)
+    values = [str(v) for row in data["rows"] for v in row]
+    assert any("Крем-тест" in v for v in values)
+    # регистр учитывается, когда просят
+    assert post_json(api, "/api/replace", {"sheet": "Данные", "find": "крем", "replace": "x", "case": True})["changed"] == 0

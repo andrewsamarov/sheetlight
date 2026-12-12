@@ -776,6 +776,28 @@ async function pasteAt(r, c) {
   await reload();
 }
 
+/* Замена по всему листу: правила простые — подстрока, регистр по желанию. */
+function openReplace() {
+  if (S.meta && S.meta.preview) { toast("Файл ещё загружается"); return; }
+  const pop = $("#popReplace");
+  pop.classList.add("show");
+  $("#rFind").focus();
+}
+
+async function runReplace() {
+  const find = $("#rFind").value;
+  if (!find) { toast("Введите, что искать"); return; }
+  const res = await jpost("/api/replace", {
+    sheet: S.sheet, find, replace: $("#rRep").value, case: $("#rCase").checked,
+  });
+  $("#popReplace").classList.remove("show");
+  S.pages.clear();
+  await reload();
+  if (S.meta) S.meta.dirty = res.dirty;
+  showFileName();
+  toast(res.changed ? `Заменено: ${res.changed} ${cellsWord(res.changed)}` : "Совпадений нет");
+}
+
 /* Простое подтверждение в приложении: confirm() в webview не показывается. */
 function askConfirm(text, yes = "Продолжить") {
   return new Promise((resolve) => {
@@ -932,6 +954,10 @@ function wireEvents() {
   $("#bUndo").onclick = () => doUndo();
   $("#bRedo").onclick = () => doRedo();
   $("#bSave").onclick = () => saveDoc(false);
+  $("#rCancel").onclick = () => $("#popReplace").classList.remove("show");
+  $("#rAll").onclick = () => runReplace();
+  $("#rFind").addEventListener("keydown", (e) => { if (e.key === "Enter") runReplace(); });
+  $("#rRep").addEventListener("keydown", (e) => { if (e.key === "Enter") runReplace(); });
   $("#bMenu").onclick = (e) => { e.stopPropagation(); $("#menu").classList.toggle("show"); };
   document.addEventListener("click", () => $("#menu").classList.remove("show"));
   $("#menu").addEventListener("click", (e) => {
@@ -944,6 +970,7 @@ function wireEvents() {
     else if (act === "export-csv") location.href = "/api/export?" + params(0, 1) + "&format=csv";
     else if (act === "export-tsv") location.href = "/api/export?" + params(0, 1) + "&format=tsv";
     else if (act === "hideempty") { S.hideEmpty = !S.hideEmpty; applyVisibility(); }
+    else if (act === "replace") openReplace();
     else if (act === "insert-row") structuralOp("insert-row");
     else if (act === "delete-rows") structuralOp("delete-rows");
     else if (act === "insert-col") structuralOp("insert-col");
@@ -1144,6 +1171,7 @@ function onKey(e) {
   }
   if (inField) return;
 
+  if (meta && e.key.toLowerCase() === "h") { e.preventDefault(); openReplace(); return; }
   if (meta && e.key.toLowerCase() === "d") { e.preventDefault(); fillSelection("down"); return; }
   if (meta && e.key.toLowerCase() === "r") { e.preventDefault(); fillSelection("right"); return; }
   if (meta && e.key.toLowerCase() === "c") { e.preventDefault(); copySelection(); return; }

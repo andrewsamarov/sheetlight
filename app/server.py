@@ -392,6 +392,41 @@ class Handler(BaseHTTPRequestHandler):
                     n = doc().edit_many(body["sheet"], int(body["row"]), int(body["col"]), body.get("rows") or [])
                     STATE["cache"].clear()
                     return self._json({"applied": n, "dirty": doc().is_dirty()})
+            if u.path == "/api/replace":
+                with LOCK:
+                    sheet_name = body["sheet"]
+                    find = str(body.get("find") or "")
+                    repl = str(body.get("replace") or "")
+                    case = bool(body.get("case"))
+                    if not find:
+                        return self._json({"changed": 0})
+                    s = doc().sheet(sheet_name)
+                    changed = 0
+                    flags = 0 if case else re.IGNORECASE
+                    for ci, name in enumerate(s.column_names):
+                        col = s.table.column(ci)
+                        if not (pa.types.is_string(col.type) or pa.types.is_large_string(col.type)):
+                            continue
+                        try:
+                            mask = pc.match_substring(col, find, ignore_case=not case)
+                        except Exception:  # noqa: BLE001
+                            mask = None
+                        if mask is None:
+                            continue
+                        for r in pc.indices_nonzero(mask).to_pylist()[:200000]:
+                            cur = s.value(r, ci)
+                            if not isinstance(cur, str):
+                                continue
+                            if case and find not in cur:
+                                continue
+                            if not case and find.lower() not in cur.lower():
+                                continue
+                            new = re.sub(re.escape(find), repl, cur, count=0, flags=flags)
+                            if new != cur:
+                                doc().edit(sheet_name, r, ci, new)
+                                changed += 1
+                    STATE["cache"].clear()
+                    return self._json({"changed": changed, "dirty": doc().is_dirty()})
             if u.path in ("/api/insert-rows", "/api/delete-rows", "/api/insert-cols", "/api/delete-cols"):
                 with LOCK:
                     sheet_name = body["sheet"]
