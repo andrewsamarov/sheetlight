@@ -86,3 +86,17 @@ def test_distinct_values(doc):
     counts = {str(v["values"]): v["counts"] for v in data["values"]}
     assert counts["Гельтек"] == 3
     assert data["total"] == 3
+
+
+def test_multi_sort_by_two_keys(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    out = query.sort_table(s.table, None, "asc",
+                           [{"col": "Категория", "dir": "asc"}, {"col": "Цена", "dir": "desc"}])
+    cats = out.column("Категория").to_pylist()
+    prices = out.column("Цена").to_pylist()
+    assert cats[0] == "Гигиена"
+    # внутри «Гигиена» цена по убыванию
+    assert prices[0] >= (prices[1] or 0)

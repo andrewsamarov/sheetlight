@@ -87,14 +87,14 @@ def _kinds(d: Document, sheet_name: str) -> dict[str, str]:
     return {s.column_names[i]: s.kinds[i] for i in range(s.ncols)}
 
 
-def _view(sheet_name, filters, sort_col, direction, q):
-    key = STATE["cache"].key(sheet_name, filters, sort_col, direction, q)
+def _view(sheet_name, filters, sort_col, direction, q, sorts=None):
+    key = STATE["cache"].key(sheet_name, filters, sort_col, direction, q, sorts)
     hit = STATE["cache"].get(key)
     if hit is not None:
         return hit
     s = doc().sheet(sheet_name)
     table = query.apply_filters(s, filters, q)
-    table = query.sort_table(table, sort_col, direction)
+    table = query.sort_table(table, sort_col, direction, sorts)
     result = {"table": table, "sums": query.sums(table, _kinds(doc(), sheet_name)), "total": table.num_rows}
     STATE["cache"].put(key, result)
     return result
@@ -296,8 +296,10 @@ class Handler(BaseHTTPRequestHandler):
                 direction = qs.get("dir", ["asc"])[0]
                 filters = json.loads(qs.get("f", ["{}"])[0] or "{}")
                 q = qs.get("q", [""])[0]
+                sorts_raw = qs.get("sorts", [""])[0]
+                sorts = json.loads(sorts_raw) if sorts_raw else None
                 with LOCK:
-                    res = _view(sheet_name, filters, sort_col, direction, q)
+                    res = _view(sheet_name, filters, sort_col, direction, q, sorts)
                     t = res["table"].slice(offset, limit)
                     names = t.column_names
                     cols = {n: t.column(n).to_pylist() for n in names}

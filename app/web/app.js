@@ -6,7 +6,7 @@ const $ = (s) => document.querySelector(s);
 
 const S = {
   meta: null, sheet: null, cols: [], kinds: {}, widths: {}, visible: null,
-  filters: {}, q: "", sort: { col: null, dir: "asc" },
+  filters: {}, q: "", sort: { col: null, dir: "asc" }, sorts: [], formats: {},
   total: 0, sums: {}, fx: {}, pages: new Map(), gen: 0,
   sel: { r: 0, c: 0 }, anchor: null, editing: null,
   hideEmpty: false, filterCol: null, filterState: null,
@@ -31,12 +31,17 @@ function fmtDate(s) {
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${m[3]}.${m[2]}.${m[1]}` : s;
 }
-function cellText(v, kind) {
+function cellText(v, kind, fmt) {
   if (v === null || v === undefined || v === "") return { t: "—", cls: "null" };
+  if (typeof v === "number") {
+    if (fmt === "int") return { t: nfInt.format(Math.round(v)), cls: v < 0 ? "num neg" : "num" };
+    if (fmt === "money") return { t: nf2.format(v) + " ₽", cls: v < 0 ? "num neg" : "num" };
+    if (fmt === "pct") return { t: nfRu.format(v) + "%", cls: v < 0 ? "num neg" : "num" };
+  }
   if (kind === "num" && typeof v === "number") {
     return { t: Number.isInteger(v) ? nfInt.format(v) : nfRu.format(v), cls: v < 0 ? "num neg" : "num" };
   }
-  if (kind === "date") return { t: fmtDate(String(v)), cls: "" };
+  if (fmt === "date" || kind === "date") return { t: fmtDate(String(v)), cls: "" };
   if (typeof v === "boolean") return { t: v ? "ИСТИНА" : "ЛОЖЬ", cls: "" };
   return { t: String(v), cls: "" };
 }
@@ -45,6 +50,7 @@ const colLetter = (i) => {
   while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
   return s;
 };
+const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cellRef = (r, c) => colLetter(c) + (r + 1);
 
 /* --------------------------------------------------------------- boot */
@@ -104,7 +110,8 @@ async function setSheet(name) {
   sh.cols.forEach((c) => (S.kinds[c.name] = c.kind));
   S.widths = loadWidths();
   S.visible = null;
-  S.filters = {}; S.q = ""; S.sort = { col: null, dir: "asc" };
+  S.filters = {}; S.q = ""; S.sort = { col: null, dir: "asc" }; S.sorts = [];
+  S.formats = loadFormats();
   S.sel = { r: 0, c: 0 }; S.anchor = null;
   $("#q").value = "";
   renderTabs(); renderChips();
@@ -112,6 +119,28 @@ async function setSheet(name) {
   await reload();
   $("#cellref").textContent = cellRef(0, 0);
 }
+
+function fmtKey() { return "fmt:" + ((S.meta && S.meta.path) || "") + ":" + S.sheet; }
+
+function loadFormats() {
+  try { return JSON.parse(localStorage.getItem(fmtKey()) || "{}"); } catch (e) { return {}; }
+}
+
+function saveFormats() {
+  try { localStorage.setItem(fmtKey(), JSON.stringify(S.formats)); } catch (e) { /* приватный режим */ }
+}
+
+function setFormat(fmt) {
+  const c = S.cols[S.sel.c];
+  if (!c) return;
+  if (fmt === "auto") delete S.formats[c.name];
+  else S.formats[c.name] = fmt;
+  saveFormats();
+  render();
+  toast(fmt === "auto" ? `Формат «${c.name}»: как есть` : `Формат «${c.name}»: ${FMT_LABELS[fmt]}`);
+}
+
+const FMT_LABELS = { auto: "как есть", int: "целое", money: "деньги", pct: "процент", date: "дата", text: "текст" };
 
 function loadWidths() {
   const key = "w:" + S.meta.path + ":" + S.sheet;
@@ -147,7 +176,8 @@ function params(offset, limit) {
   const p = new URLSearchParams();
   p.set("sheet", S.sheet);
   p.set("offset", offset); p.set("limit", limit);
-  if (S.sort.col !== null) { p.set("sort", S.sort.col); p.set("dir", S.sort.dir); }
+  if (S.sorts.length) p.set("sorts", JSON.stringify(S.sorts));
+  else if (S.sort.col !== null) { p.set("sort", S.sort.col); p.set("dir", S.sort.dir); }
   if (S.q) p.set("q", S.q);
   p.set("f", JSON.stringify(S.filters));
   return p.toString();
@@ -199,14 +229,17 @@ function renderHead() {
     const c = S.cols[i];
     const h = document.createElement("div");
     h.className = "hc";
-    if (S.sort.col === c.name) h.classList.add("sorted");
+    const sortIdx = S.sorts.findIndex((s) => s.col === c.name);
+    if (sortIdx >= 0 || S.sort.col === c.name) h.classList.add("sorted");
     if (S.sel.c === i) h.classList.add("chl");
     h.style.width = wcol(i) + "px";
     h.title = c.name;
     const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = c.name;
     h.appendChild(nm);
-    if (S.sort.col === c.name) {
-      const a = document.createElement("span"); a.className = "arr"; a.textContent = S.sort.dir === "asc" ? "▲" : "▼";
+    const active = sortIdx >= 0 ? S.sorts[sortIdx] : (S.sort.col === c.name ? S.sort : null);
+    if (active) {
+      const a = document.createElement("span"); a.className = "arr";
+      a.textContent = (active.dir === "asc" ? "▲" : "▼") + (S.sorts.length > 1 && sortIdx >= 0 ? String(sortIdx + 1) : "");
       h.appendChild(a);
     }
     const f = document.createElement("span");
@@ -218,7 +251,10 @@ function renderHead() {
     rz.className = "resizer";
     rz.addEventListener("mousedown", (e) => { e.stopPropagation(); startResize(e, i); });
     h.appendChild(rz);
-    h.addEventListener("click", () => selectCell(0, i, false, true));
+    h.addEventListener("click", (e) => {
+      if (e.shiftKey) { e.preventDefault(); toggleSort(i); return; }
+      selectCell(0, i, false, true);
+    });
     head.appendChild(h);
   });
 }
@@ -261,7 +297,7 @@ function render() {
     if (data) {
       visCols().forEach((ci) => {
         const kind = S.cols[ci].kind;
-        const d = cellText(data[ci], kind);
+        const d = cellText(data[ci], kind, S.formats[S.cols[ci].name]);
         const cell = document.createElement("div");
         let cls = "c" + (d.cls ? " " + d.cls : "");
         if (r >= r1 && r <= r2 && ci >= Math.min(S.anchor ? S.anchor.c : S.sel.c, S.sel.c)
@@ -829,6 +865,7 @@ function wireEvents() {
     else if (act === "export-tsv") location.href = "/api/export?" + params(0, 1) + "&format=tsv";
     else if (act === "hideempty") { S.hideEmpty = !S.hideEmpty; applyVisibility(); }
     else if (act === "keys") toggleKeys();
+    else if (act && act.startsWith("fmt-")) setFormat(act.slice(4));
   });
 
   $("#filepick").addEventListener("change", (e) => {
@@ -895,9 +932,25 @@ async function setSort(dir) {
   const c = S.filterCol;
   if (c === null) return;
   const name = S.cols[c].name;
-  if (S.sort.col === name && S.sort.dir === dir) S.sort = { col: null, dir: "asc" };
-  else S.sort = { col: name, dir };
+  const only = S.sorts.length === 1 && S.sorts[0].col === name;
+  S.sorts = (only && S.sorts[0].dir === dir) ? [] : [{ col: name, dir }];
+  S.sort = { col: null, dir: "asc" };
   $("#popFilter").classList.remove("show");
+  await reload();
+  renderHead();
+}
+
+/* Shift+клик по заголовку: добавить колонку в сортировку или перевернуть её. */
+async function toggleSort(i) {
+  const name = S.cols[i].name;
+  const at = S.sorts.findIndex((s) => s.col === name);
+  if (at >= 0) {
+    if (S.sorts[at].dir === "asc") S.sorts[at].dir = "desc";
+    else S.sorts.splice(at, 1);
+  } else {
+    S.sorts.push({ col: name, dir: "asc" });
+  }
+  S.sort = { col: null, dir: "asc" };
   await reload();
   renderHead();
 }

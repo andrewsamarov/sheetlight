@@ -117,11 +117,21 @@ def apply_filters(sheet: Sheet, filters: dict[str, dict], q: str = "") -> pa.Tab
     return table.filter(pc.fill_null(m, False))
 
 
-def sort_table(table: pa.Table, col: str | None, direction: str = "asc") -> pa.Table:
-    if not col or col not in table.column_names:
+def sort_table(table: pa.Table, col: str | None, direction: str = "asc",
+               sorts: list[dict] | None = None) -> pa.Table:
+    """Одна колонка или список сортировок [{col, dir}] по приоритету."""
+    keys = []
+    if sorts:
+        for s in sorts:
+            name = s.get("col")
+            if name in table.column_names:
+                order = "descending" if s.get("dir") == "desc" else "ascending"
+                keys.append((name, order))
+    elif col and col in table.column_names:
+        keys.append((col, "ascending" if direction != "desc" else "descending"))
+    if not keys:
         return table
-    idx = pc.sort_indices(table, sort_keys=[(col, "ascending" if direction != "desc" else "descending")],
-                          null_placement="at_end")
+    idx = pc.sort_indices(table, sort_keys=keys, null_placement="at_end")
     return table.take(idx)
 
 
@@ -156,8 +166,8 @@ class QueryCache:
         self.order: list[str] = []
         self.lock = threading.Lock()
 
-    def key(self, sheet: str, filters: dict, sort_col, direction, q) -> str:
-        return json.dumps([sheet, filters, sort_col, direction, q], sort_keys=True, ensure_ascii=False)
+    def key(self, sheet: str, filters: dict, sort_col, direction, q, sorts=None) -> str:
+        return json.dumps([sheet, filters, sort_col, direction, q, sorts], sort_keys=True, ensure_ascii=False)
 
     def get(self, k):
         with self.lock:
