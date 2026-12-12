@@ -24,7 +24,7 @@ from .store import Document
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "app" / "web"
 LOCK = threading.RLock()
-STATE: dict = {"doc": None, "cache": query.QueryCache(10)}
+STATE: dict = {"doc": None, "cache": query.QueryCache(10), "loading": False, "error": None, "gen": 0}
 
 
 def doc() -> Document:
@@ -34,11 +34,52 @@ def doc() -> Document:
     return d
 
 
+def busy() -> bool:
+    return bool(STATE.get("loading"))
+
+
+def _load_full(path: str, gen: int) -> None:
+    """Полный разбор в фоне: пока он идёт, UI работает с предпросмотром."""
+    try:
+        loaded = Document.open(path)
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            if STATE.get("gen") == gen:
+                STATE["loading"] = False
+                STATE["error"] = f"{type(e).__name__}: {e}"
+        return
+    with LOCK:
+        if STATE.get("gen") != gen:   # файл успели открыть другой — этот результат не нужен
+            return
+        STATE["doc"] = loaded
+        STATE["cache"] = query.QueryCache(10)
+        STATE["loading"] = False
+        STATE["error"] = None
+
+
 def open_document(path: str) -> dict:
     with LOCK:
-        STATE["doc"] = Document.open(path)
         STATE["cache"] = query.QueryCache(10)
-        return STATE["doc"].meta()
+        STATE["error"] = None
+        STATE["doc"] = None
+        STATE["loading"] = True
+        STATE["gen"] = int(STATE.get("gen", 0)) + 1
+        gen = STATE["gen"]
+    try:
+        preview = Document.open_preview(path)
+    except Exception:  # noqa: BLE001 — предпросмотр не обязателен
+        preview = None
+    if preview is None:
+        with LOCK:
+            try:
+                STATE["doc"] = Document.open(path)
+            finally:
+                STATE["loading"] = False
+        return doc().meta()
+    with LOCK:
+        STATE["doc"] = preview
+    threading.Thread(target=_load_full, args=(str(path), gen), daemon=True).start()
+    return preview.meta()
 
 
 def _kinds(d: Document, sheet_name: str) -> dict[str, str]:
@@ -243,6 +284,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/meta":
                 with LOCK:
                     return self._json(doc().meta())
+            if u.path == "/api/progress":
+                with LOCK:
+                    return self._json({"loading": busy(), "error": STATE.get("error"),
+                                       "ready": (not busy()) and STATE.get("doc") is not None})
             if u.path == "/api/rows":
                 sheet_name = qs.get("sheet", [None])[0]
                 offset = int(qs.get("offset", ["0"])[0])
@@ -331,6 +376,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             return self._json({"error": f"плохой JSON: {e}"}, 400)
         try:
+            if busy() and u.path in ("/api/edit", "/api/edit-batch", "/api/undo", "/api/redo",
+                                     "/api/save", "/api/ask-lite", "/api/ask", "/api/export"):
+                return self._json({"error": "файл ещё загружается", "busy": True}, 409)
             if u.path == "/api/edit":
                 with LOCK:
                     val = doc().edit(body["sheet"], int(body["row"]), int(body["col"]), body.get("value"))

@@ -318,6 +318,7 @@ class Document:
         self.undo: list[tuple] = []
         self.redo: list[tuple] = []
         self.dirty = False
+        self.preview = False
         self.loaded_at = time.time()
 
     # --- загрузка
@@ -325,6 +326,30 @@ class Document:
     def open(cls, path) -> Document:
         doc = cls(path)
         doc._load()
+        return doc
+
+    @classmethod
+    def open_preview(cls, path, max_rows: int = 300) -> Document:
+        """Мгновенная картинка: первые строки первого листа без полного разбора."""
+        from . import preview as preview_mod
+
+        doc = cls(path)
+        name, rows = preview_mod.read_first_rows(doc.path, max_rows=max_rows)
+        if not rows:
+            raise ValueError("не удалось прочитать первые строки")
+        names, data = preview_mod.to_grid(rows)
+        columns = []
+        for c, col_name in enumerate(names):
+            values = [r[c] if c < len(r) else None for r in data]
+            present = [v for v in values if v is not None and v != ""]
+            if present and all(isinstance(v, float) for v in present):
+                columns.append(pa.array([v if isinstance(v, float) else None for v in values], type=pa.float64()))
+            else:
+                columns.append(pa.array([None if v is None else str(v) for v in values], type=pa.string()))
+        table = pa.table({n: col for n, col in zip(names, columns)})
+        kinds = _detect_kinds(table)
+        doc.sheets.append(Sheet(doc, name or doc.path.stem, table, kinds))
+        doc.preview = True
         return doc
 
     def _cache_key(self, sheet_name: str, suffix="parquet") -> Path:
@@ -445,6 +470,7 @@ class Document:
             "path": str(self.path),
             "name": self.path.name,
             "dirty": self.is_dirty(),
+            "preview": self.preview,
             "active": self.sheets[self.default_sheet_index()].name,
             "sheets": [{
                 "name": s.name,

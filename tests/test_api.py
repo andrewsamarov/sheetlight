@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -15,6 +16,10 @@ from app import server
 @pytest.fixture
 def api(sample_xlsx):
     server.open_document(str(sample_xlsx))
+    for _ in range(200):            # ждём, пока фоновой разбор догонит предпросмотр
+        if not server.STATE.get("loading"):
+            break
+        time.sleep(0.05)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()

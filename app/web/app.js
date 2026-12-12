@@ -59,9 +59,28 @@ async function boot() {
   S.meta = await api("/api/meta");
   showFileName();
   renderTabs();
-  setSheet(S.meta.active || S.meta.sheets[0].name);
+  await setSheet(S.meta.active || S.meta.sheets[0].name);
   wireEvents();
   checkHermes();
+  if (S.meta.preview) waitForLoad();
+}
+
+/* Пока идёт полный разбор, показываем первые строки и ждём готовности. */
+async function waitForLoad() {
+  for (let i = 0; i < 1200; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    let st;
+    try { st = await api("/api/progress"); } catch (e) { continue; }
+    if (st.error) { toast("Ошибка загрузки: " + st.error); return; }
+    if (st.loading) continue;
+    S.meta = await api("/api/meta");
+    showFileName();
+    renderTabs();
+    await setSheet(S.sheet || (S.meta.active || S.meta.sheets[0].name));
+    renderStatus();
+    toast("Файл загружен полностью");
+    return;
+  }
 }
 
 function renderTabs() {
@@ -269,6 +288,12 @@ function selRange() {
 
 function renderStatus() {
   const el = $("#status");
+  if (S.meta && S.meta.preview) {
+    const shown = (S.total || 0).toLocaleString("ru-RU");
+    el.innerHTML = `<span>Загружается… показаны первые <b>${shown}</b> строк</span>` +
+      `<span>${cellRef(S.sel.r, S.sel.c)}</span>`;
+    return;
+  }
   const sum = sumOfSelection();
   const shown = S.total === (S.meta.sheets.find((s) => s.name === S.sheet) || {}).rows
     ? `<b>${S.total.toLocaleString("ru-RU")}</b> строк`
@@ -386,6 +411,7 @@ function startEdit(r, c, initial) {
 }
 
 async function commitEdit(r, c, value) {
+  if (S.meta && S.meta.preview) { toast("Файл ещё загружается — правка недоступна"); return; }
   const name = S.cols[c].name;
   const input = $("#fxinput");
   try {
