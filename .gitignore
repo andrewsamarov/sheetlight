@@ -13,3 +13,5 @@ shots/
 build/
 dist/
 *.spec.bak
+build_pkg*/
+dist_pkg*/
