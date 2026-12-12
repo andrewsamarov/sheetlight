@@ -163,11 +163,13 @@ Apache License 2.0 — см. `LICENSE`. Уведомления о зависим
 
 PyInstaller не кросс-компилирует: `.app` собирается на macOS, `.exe` — на Windows
 (в репозитории это делает `.github/workflows/package.yml` на двух раннерах).
+Собирать нужно в чистом окружении: из anaconda-питона PyInstaller затягивает в
+бандл torch, scipy и sklearn, и `.app` вырастает с ~250 МБ до 1,3 ГБ.
 
     python -m pip install -e ".[desktop]" pyinstaller
     python -m PyInstaller packaging/wbtable.spec --noconfirm
 
-    # macOS: dist/Table.app (запуск: open -a dist/Table.app)
+    # macOS: dist/Table.app (запуск: open -a dist/Table.app), ~200 МБ
     # Windows: dist/Table/Table.exe (onedir — стартует быстрее onefile)
 
 Проверка сборки без окна: `Table.app/Contents/MacOS/Table --selftest` (на Windows —

@@ -217,3 +217,14 @@ def test_grouped_undo_restores_whole_operation(sample_xlsx):
     assert doc.sheets[0].raw(2, 0) == "Сыворотка"
     doc.redo_last()
     assert doc.sheets[0].raw(0, 0) == "правка 0"
+
+
+def test_state_and_cache_live_outside_app_dir():
+    from app import paths
+
+    app = paths.app_dir()
+    state = paths.state_dir()
+    cache = paths.cache_dir()
+    assert state.is_dir() and cache.is_dir()
+    assert app not in state.parents and state != app
+    assert cache.parent == state

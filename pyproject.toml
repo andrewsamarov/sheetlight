@@ -14,6 +14,8 @@ dependencies = [
   "fastexcel>=0.12",
   "xlsxwriter>=3.2",
   "openpyxl>=3.1",
+  "pandas>=2.0",
+  "lxml>=5",
 ]
 
 [project.optional-dependencies]
