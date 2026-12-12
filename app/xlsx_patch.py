@@ -16,6 +16,11 @@ from pathlib import Path
 
 from lxml import etree
 
+# Уровень deflate для перезаписываемых частей. 1 вместо 6: на листе 531 МБ
+# компрессия падает с 5,0 с до 1,7 с, файл растёт примерно на 15 % — обмен
+# скорости на размер, приемлемый для локального инструмента.
+COMPRESSLEVEL = 1
+
 NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -276,17 +281,22 @@ def _copy_with_patches(src_path: Path, tmp: Path,
     with zipfile.ZipFile(src_path) as zin:
         sheet_map = _read_sheet_map(zin)
         date_styles = _date_styles(zin)
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=COMPRESSLEVEL) as zout:
             for info in zin.infolist():
                 data_name = info.filename
                 target_sheet = next((name for name, path in sheet_map.items()
                                      if path == data_name), None)
                 if target_sheet and changes_by_sheet.get(target_sheet):
-                    buf = io.BytesIO()
-                    _rewrite_sheet(zin, data_name, buf,
-                                   dict(changes_by_sheet[target_sheet]),
-                                   kinds_by_sheet.get(target_sheet, {}), date_styles)
-                    zout.writestr(info, buf.getvalue())
+                    # Имя, а не ZipInfo из исходного архива: zout.open() мутирует
+                    # header_offset у переданного объекта, после чего чтение листа
+                    # через zin отдаёт чужую часть архива. По имени zipfile берёт
+                    # compresslevel из ZipFile (иначе — уровень по умолчанию, 6).
+                    with zout.open(info.filename, "w") as raw:
+                        out = io.BufferedWriter(raw, 1 << 20)
+                        _rewrite_sheet(zin, data_name, out,
+                                       dict(changes_by_sheet[target_sheet]),
+                                       kinds_by_sheet.get(target_sheet, {}), date_styles)
+                        out.flush()
                 elif data_name == "xl/workbook.xml":
                     zout.writestr(info, _force_recalc(zin.read(data_name)))
                 else:
