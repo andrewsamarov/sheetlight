@@ -10,3 +10,6 @@ shots/
 .ruff_cache/
 *.bak
 *.xlsx.bak
+build/
+dist/
+*.spec.bak

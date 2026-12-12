@@ -158,3 +158,21 @@ CI: `.github/workflows/ci.yml` — macOS и Windows, Python 3.11/3.12, ruff + py
 ## Лицензия
 
 Apache License 2.0 — см. `LICENSE`. Уведомления о зависимостях — в `NOTICE`.
+
+## Сборка приложения
+
+PyInstaller не кросс-компилирует: `.app` собирается на macOS, `.exe` — на Windows
+(в репозитории это делает `.github/workflows/package.yml` на двух раннерах).
+
+    python -m pip install -e ".[desktop]" pyinstaller
+    python -m PyInstaller packaging/wbtable.spec --noconfirm
+
+    # macOS: dist/Table.app (запуск: open -a dist/Table.app)
+    # Windows: dist/Table/Table.exe (onedir — стартует быстрее onefile)
+
+Проверка сборки без окна: `Table.app/Contents/MacOS/Table --selftest` (на Windows —
+`Table.exe --selftest`). Команда поднимает сервер на временном файле и проверяет
+`/api/meta` и `/api/rows`; код возврата 0 — сборка рабочая. Версия: `--version`.
+
+Состояние (последний файл, порт, кэш parquet) лежит вне бандла: macOS —
+`~/Library/Application Support/wbtable`, Windows — `%APPDATA%\wbtable`.

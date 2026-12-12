@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = ["pywebview>=5.0"]
-dev = ["pytest>=7", "ruff>=0.5"]
+dev = ["pytest>=7", "ruff>=0.5", "pyinstaller>=6.10"]
 
 [project.scripts]
 tablesheet = "app.launch:main"

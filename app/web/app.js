@@ -54,6 +54,22 @@ const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFr
 const cellRef = (r, c) => colLetter(c) + (r + 1);
 
 /* --------------------------------------------------------------- boot */
+const IS_MAC = /mac/i.test(navigator.platform || navigator.userAgent);
+
+/* На Windows показываем Ctrl вместо ⌘ — иначе подсказки врут. */
+function adaptKeys(root) {
+  if (IS_MAC) return;
+  const fix = (s) => s.replace(/⇧⌘/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+");
+  const walker = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((n) => { if (n.nodeValue && n.nodeValue.includes("⌘")) n.nodeValue = fix(n.nodeValue); });
+  (root || document.body).querySelectorAll("[title],[placeholder]").forEach((el) => {
+    if (el.title && el.title.includes("⌘")) el.title = fix(el.title);
+    if (el.placeholder && el.placeholder.includes("⌘")) el.placeholder = fix(el.placeholder);
+  });
+}
+
 function showFileName() {
   const name = (S.meta && S.meta.name) || "";
   const el = $("#fname");
@@ -67,6 +83,7 @@ async function boot() {
   renderTabs();
   await setSheet(S.meta.active || S.meta.sheets[0].name);
   wireEvents();
+  adaptKeys();
   checkHermes();
   if (S.meta.preview) waitForLoad();
 }

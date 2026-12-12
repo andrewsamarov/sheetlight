@@ -1,0 +1,55 @@
+name: package
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: Table-macos
+          - os: windows-latest
+            artifact: Table-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[desktop]" pyinstaller
+
+      - name: Selftest (source)
+        run: python -m app.launch --selftest
+        env:
+          PYTHONUTF8: "1"
+
+      - name: Build bundle
+        run: python -m PyInstaller packaging/wbtable.spec --noconfirm
+
+      - name: Selftest (bundle, macOS)
+        if: runner.os == 'macOS'
+        run: dist/Table.app/Contents/MacOS/Table --selftest
+
+      - name: Selftest (bundle, Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Table\Table.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          if-no-files-found: error

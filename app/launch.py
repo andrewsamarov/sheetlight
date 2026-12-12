@@ -12,9 +12,10 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-STATE_DIR = Path.home() / "Library" / "Application Support" / "wbtable"
-STATE_DIR.mkdir(parents=True, exist_ok=True)
+from .paths import app_dir, state_dir
+
+ROOT = app_dir()
+STATE_DIR = state_dir()
 LAST = STATE_DIR / "last.json"
 PORT_FILE = STATE_DIR / "port"
 RELOAD_FLAG = STATE_DIR / "reload"
@@ -168,12 +169,61 @@ def pick_file() -> Path | None:
         return None
 
 
+def app_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("wbtable")
+    except Exception:  # noqa: BLE001
+        return "0.0.0-dev"
+
+
+def selftest() -> int:
+    """Проверка запуска без окна: сервер, метаданные, строки. Для CI и сборок."""
+    import json
+    import tempfile
+    import urllib.parse
+    import urllib.request
+
+    import xlsxwriter
+
+    from . import server
+
+    tmp = Path(tempfile.mkdtemp()) / "selftest.xlsx"
+    wb = xlsxwriter.Workbook(str(tmp))
+    ws = wb.add_worksheet("Данные")
+    ws.write_row(0, 0, ["Товар", "Цена"])
+    for i in range(1, 6):
+        ws.write_row(i, 0, [f"Товар {i}", i * 10])
+    wb.close()
+
+    port = free_port()
+    threading.Thread(target=server.serve, args=(str(tmp), port, False), daemon=True).start()
+    if not wait_http(port):
+        print("selftest: сервер не поднялся")
+        return 1
+    meta = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=15))
+    sheet = urllib.parse.quote(meta["sheets"][0]["name"])
+    rows = json.load(urllib.request.urlopen(
+        f"http://127.0.0.1:{port}/api/rows?sheet={sheet}&offset=0&limit=5", timeout=15))
+    ok = meta["sheets"][0]["rows"] == 5 and len(rows["rows"]) == 5
+    print(f"selftest: {'ok' if ok else 'FAIL'} {meta['name']} строк={meta['sheets'][0]['rows']}")
+    return 0 if ok else 1
+
+
 def main():
     global WINDOW, URL
 
+    if "--version" in sys.argv:
+        print(app_version())
+        return
+    if "--selftest" in sys.argv:
+        raise SystemExit(selftest())
+
     # Apple Events ставим максимально рано: иначе двойной клик по файлу
-    # приходит до готовности приложения и теряется.
-    install_open_events(on_open_request)
+    # приходит до готовности приложения и теряется. На других ОС не нужно.
+    if sys.platform == "darwin":
+        install_open_events(on_open_request)
 
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     path = Path(args[0]).expanduser().resolve() if args else last_path()

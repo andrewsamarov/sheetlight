@@ -17,9 +17,10 @@ import pyarrow.parquet as pq
 from . import formulas
 from .xlsx_patch import save_patched as patch_save
 
+from .paths import cache_dir
+
 DATA = Path(__file__).resolve().parent.parent / "data"
-CACHE = DATA / "cache"
-CACHE.mkdir(parents=True, exist_ok=True)
+CACHE = cache_dir()
 
 MISSING = object()
 
