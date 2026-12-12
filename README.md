@@ -187,7 +187,7 @@ PyInstaller не кросс-компилирует: `.app` собирается 
 бандл torch, scipy и sklearn, и `.app` вырастает с ~250 МБ до 1,3 ГБ.
 
     python -m pip install -e ".[desktop]" pyinstaller
-    python -m PyInstaller packaging/wbtable.spec --noconfirm
+    python -m PyInstaller packaging/sheetlight.spec --noconfirm
 
     # macOS: dist/Sheetlight.app (запуск: open -a dist/Sheetlight.app), ~200 МБ
     # Windows: dist/Sheetlight/Sheetlight.exe (onedir — стартует быстрее onefile)

@@ -35,7 +35,7 @@ jobs:
           PYTHONUTF8: "1"
 
       - name: Build bundle
-        run: python -m PyInstaller packaging/wbtable.spec --noconfirm
+        run: python -m PyInstaller packaging/sheetlight.spec --noconfirm
 
       - name: Selftest (bundle, macOS)
         if: runner.os == 'macOS'

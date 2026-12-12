@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Сборка настольного приложения одной командой (macOS .app / Windows .exe).
+"""Сборка Sheetlight одной командой (macOS .app / Windows .exe).
 
     python -m PyInstaller packaging/wbtable.spec --noconfirm
 
