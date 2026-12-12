@@ -15,9 +15,8 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from . import formulas
-from .xlsx_patch import save_patched as patch_save
-
 from .paths import cache_dir
+from .xlsx_patch import save_patched as patch_save
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 CACHE = cache_dir()
@@ -342,14 +341,14 @@ class Document:
             raise ValueError("не удалось прочитать первые строки")
         names, data = preview_mod.to_grid(rows)
         columns = []
-        for c, col_name in enumerate(names):
+        for c, _col_name in enumerate(names):
             values = [r[c] if c < len(r) else None for r in data]
             present = [v for v in values if v is not None and v != ""]
             if present and all(isinstance(v, float) for v in present):
                 columns.append(pa.array([v if isinstance(v, float) else None for v in values], type=pa.float64()))
             else:
                 columns.append(pa.array([None if v is None else str(v) for v in values], type=pa.string()))
-        table = pa.table({n: col for n, col in zip(names, columns)})
+        table = pa.table({n: col for n, col in zip(names, columns, strict=True)})
         kinds = _detect_kinds(table)
         doc.sheets.append(Sheet(doc, name or doc.path.stem, table, kinds))
         doc.preview = True
@@ -662,7 +661,7 @@ class Document:
             new_cols.append(empty.column(0))
             new_kinds.append("text")
         s.table = pa.table({n: c for n, c in zip(names[:at] + new_names + names[at:],
-                                                 cols[:at] + new_cols + cols[at:])})
+                                                 cols[:at] + new_cols + cols[at:], strict=True)})
         s.kinds = kinds[:at] + new_kinds + kinds[at:]
         s.patches = {(r, c + count if c >= at else c): p for (r, c), p in s.patches.items()}
         self._after_structure(s)
@@ -698,7 +697,7 @@ class Document:
         changes, kinds = self._collect_changes()
         can_patch = (
             not self.structural
-            and bool(changes)
+            and bool(changes or formats)
             and self.path.suffix.lower() in (".xlsx", ".xlsm", ".xltx")
             and self.path.exists()
         )
