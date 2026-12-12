@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Запуск приложения: локальный сервер + нативное окно (pywebview).
+"""Sheetlight: локальный сервер + нативное окно (pywebview).
 
   python3 -m app.launch [файл.xlsx]
 """
@@ -198,9 +198,18 @@ def selftest() -> int:
     wb.close()
 
     port = free_port()
-    threading.Thread(target=server.serve, args=(str(tmp), port, False), daemon=True).start()
+
+    def _serve() -> None:
+        try:
+            server.serve(str(tmp), port, False)
+        except Exception:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+
+    threading.Thread(target=_serve, daemon=True).start()
     if not wait_http(port):
-        print("selftest: сервер не поднялся")
+        print(f"selftest: сервер не поднялся на порту {port}")
         return 1
     meta = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=15))
     sheet = urllib.parse.quote(meta["sheets"][0]["name"])
@@ -277,7 +286,7 @@ def main():
     try:
         import webview
 
-        WINDOW = webview.create_window("Table", url, width=1380, height=880, min_size=(960, 600))
+        WINDOW = webview.create_window("Sheetlight", url, width=1380, height=880, min_size=(960, 600))
         READY.set()
         webview.start()
         try:

@@ -12,9 +12,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            artifact: Table-macos
+            artifact: Sheetlight-macos
           - os: windows-latest
-            artifact: Table-windows
+            artifact: Sheetlight-windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,13 +39,13 @@ jobs:
 
       - name: Selftest (bundle, macOS)
         if: runner.os == 'macOS'
-        run: dist/Table.app/Contents/MacOS/Table --selftest
+        run: dist/Sheetlight.app/Contents/MacOS/Sheetlight --selftest
 
       - name: Selftest (bundle, Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\Table\Table.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
+          $p = Start-Process -FilePath "dist\Sheetlight\Sheetlight.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
 
       - uses: actions/upload-artifact@v4

@@ -15,3 +15,5 @@ dist/
 *.spec.bak
 build_pkg*/
 dist_pkg*/
+dist*/
+build*/

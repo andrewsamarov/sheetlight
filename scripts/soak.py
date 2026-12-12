@@ -20,7 +20,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,7 +80,7 @@ def main() -> int:
     while server.STATE.get("loading") and time.perf_counter() - t0 < 60:
         time.sleep(0.02)
     load_s = time.perf_counter() - t0
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    srv = server.make_server(0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     sheet = get(base, "/api/meta")["body"]["sheets"][0]["name"]

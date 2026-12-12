@@ -1,18 +1,31 @@
-# Table — локальные таблицы для больших xlsx и csv
+# Sheetlight — быстрый просмотр и правка больших xlsx/csv
 
-Приложение для macOS вместо Excel/Numbers на больших выгрузках: открывает xlsx и csv,
-фильтрует по значениям, сортирует, правит ячейки, считает суммы и базовые формулы,
-сохраняет обратно, и умеет спрашивать Hermes про данные.
+Локальный редактор таблиц для macOS и Windows: открывает выгрузки на сотни тысяч
+строк за секунды, фильтрует по значениям, сортирует по нескольким столбцам,
+правит ячейки, считает суммы и формулы, сохраняет обратно с оформлением.
 
-Всё локально: 127.0.0.1, без аккаунтов, без рекламы, без интернета (кроме запросов к Hermes в панели «Спросить»).
+![Скриншот Sheetlight](docs/screenshot.png)
+
+Всё локально: 127.0.0.1, без аккаунтов, без рекламы и телеметрии. Интернет нужен
+только если включить необязательную панель «Спросить» и подключить свой ключ
+любого OpenAI-совместимого API — по умолчанию она скрыта.
+
+## Установка
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[desktop]"          # с окном; без [desktop] — только локальный сервер
+```
 
 ## Запуск
 
 ```bash
-open -a ~/Apps/wbtable/Table.app                      # откроет последний файл
-~/Apps/wbtable/view.sh "путь/к/файлу.xlsx"            # конкретный файл (или .csv)
-python3 -m app.launch "путь/к/файлу.xlsx"             # из консоли, с логами
+sheetlight "путь/к/файлу.xlsx"        # или .csv; без аргумента — пустая таблица
+python3 -m app.launch "файл.xlsx"     # из консоли, с логами
 ```
+
+Демо-файл для проверки: `demo/demo.xlsx` (200 строк, формулы, формат денег).
+Сгенерировать заново: `python3 scripts/make_demo.py demo/demo.xlsx`.
 
 Внутри окна: `⌘O` — открыть файл, `⌘S` — сохранить, `⇧⌘S` — сохранить как,
 `⌘K` — спросить Hermes, `⌘/` — список клавиш.
@@ -22,8 +35,8 @@ python3 -m app.launch "путь/к/файлу.xlsx"             # из конс�
 `.xlsx`, `.xls` и `.csv` открываются двойным кликом в Finder: обработчиком
 зарегистрировано `TableOpener.app` — крошечное нативное приложение (Objective-C,
 `opener/opener.m`). Оно получает файл от LaunchServices и передаёт его
-работающему Table по HTTP (`/api/open`), а если Table не запущен — стартует его
-с этим файлом. Сам Table не заявляет права на документы: у скриптовых .app macOS
+работающему Sheetlight по HTTP (`/api/open`), а если Sheetlight не запущен — стартует его
+с этим файлом. Сам Sheetlight не заявляет права на документы: у скриптовых .app macOS
 иначе показывает диалог «python3 cannot open files…».
 
 Перерегистрировать обработчик, если он слетел:
@@ -32,7 +45,7 @@ python3 -m app.launch "путь/к/файлу.xlsx"             # из конс�
 python3 - <<'PY'
 from CoreServices import LSSetDefaultRoleHandlerForContentType, kLSRolesAll, LSRegisterURL
 from Foundation import NSURL
-LSRegisterURL(NSURL.fileURLWithPath_("/Users/andreysamarov/Apps/wbtable/TableOpener.app"), True)
+LSRegisterURL(NSURL.fileURLWithPath_("<путь к репозиторию>/TableOpener.app"), True)
 for u in ("org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xls",
           "public.comma-separated-values-text"):
     print(u, LSSetDefaultRoleHandlerForContentType(u, kLSRolesAll, "local.wbtable.opener"))
@@ -124,7 +137,7 @@ app/
   server.py   — HTTP API + статика + вызов Hermes CLI
   launch.py   — нативное окно (pywebview/WKWebView) и запуск сервера
   web/        — интерфейс: grid, фильтры, строка формул, панель Hermes
-Table.app     — бандл: Contents/MacOS/Table → python3 -m app.launch
+Sheetlight.app — бандл: Contents/MacOS/Sheetlight → python3 -m app.launch
 data/cache/   — parquet-кэш разобранных листов (можно удалять)
 legacy/       — первый прототип просмотрщика (только чтение)
 design/       — мокап интерфейса, по которому собран UI
@@ -176,13 +189,13 @@ PyInstaller не кросс-компилирует: `.app` собирается 
     python -m pip install -e ".[desktop]" pyinstaller
     python -m PyInstaller packaging/wbtable.spec --noconfirm
 
-    # macOS: dist/Table.app (запуск: open -a dist/Table.app), ~200 МБ
-    # Windows: dist/Table/Table.exe (onedir — стартует быстрее onefile)
+    # macOS: dist/Sheetlight.app (запуск: open -a dist/Sheetlight.app), ~200 МБ
+    # Windows: dist/Sheetlight/Sheetlight.exe (onedir — стартует быстрее onefile)
 
 Запуск без файла открывает пустую таблицу — приложение не выходит молча.
 
-Проверка сборки без окна: `Table.app/Contents/MacOS/Table --selftest` (на Windows —
-`Table.exe --selftest`). Команда поднимает сервер на временном файле и проверяет
+Проверка сборки без окна: `Sheetlight.app/Contents/MacOS/Sheetlight --selftest` (на Windows —
+`Sheetlight.exe --selftest`). Команда поднимает сервер на временном файле и проверяет
 `/api/meta` и `/api/rows`; код возврата 0 — сборка рабочая. Версия: `--version`.
 
 Состояние (последний файл, порт, кэш parquet) лежит вне бандла: macOS —

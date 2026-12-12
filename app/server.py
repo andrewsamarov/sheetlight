@@ -23,6 +23,24 @@ from .store import Document
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "app" / "web"
+class _Server(ThreadingHTTPServer):
+    """Без обратного DNS: getfqdn в бандле может зависнуть на mDNS."""
+
+    daemon_threads = True
+
+    def server_bind(self):
+        import socketserver
+
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
+def make_server(port: int) -> _Server:
+    return _Server(("127.0.0.1", port), Handler)
+
+
 LOCK = threading.RLock()
 STATE: dict = {"doc": None, "cache": query.QueryCache(10), "loading": False, "error": None, "gen": 0}
 
@@ -518,8 +536,7 @@ def serve(path: str | None = None, port: int = 8767, open_browser: bool = False)
             STATE["loading"] = False
             STATE["error"] = None
         meta = STATE["doc"].meta()
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    srv.daemon_threads = True
+    srv = make_server(port)
     url = f"http://127.0.0.1:{port}/"
     print(f"serving {url}  ({meta['name']}, {meta['sheets'][0]['rows']} строк)")
     if open_browser:

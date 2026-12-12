@@ -54,7 +54,7 @@ const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFr
 const cellRef = (r, c) => colLetter(c) + (r + 1);
 
 /* --------------------------------------------------------------- boot */
-const IS_MAC = /mac/i.test(navigator.platform || navigator.userAgent);
+const IS_MAC = /mac/i.test(navigator.platform || "") || /Macintosh|Mac OS X/i.test(navigator.userAgent || "");
 
 /* На Windows показываем Ctrl вместо ⌘ — иначе подсказки врут. */
 function adaptKeys(root) {

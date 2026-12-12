@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent          # noqa: F821 — SPECPATH даёт PyInstaller
-NAME = "Table"
+NAME = "Sheetlight"
 
 hidden = ["app.paths"]
 if sys.platform == "darwin":
@@ -55,7 +55,7 @@ if sys.platform == "darwin":
         coll,
         name=f"{NAME}.app",
         icon=None,
-        bundle_identifier="dev.tablesheet.app",
+        bundle_identifier="dev.sheetlight.app",
         info_plist={
             "CFBundleName": NAME,
             "CFBundleDisplayName": NAME,

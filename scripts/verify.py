@@ -20,7 +20,6 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,7 +61,7 @@ def make_book(path: Path) -> None:
 
 def start_http() -> str:
     """HTTP поверх уже открытого документа (открытие меряем отдельно)."""
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    srv = server.make_server(0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{srv.server_address[1]}"
 

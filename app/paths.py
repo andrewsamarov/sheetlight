@@ -21,7 +21,7 @@ def state_dir() -> Path:
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    path = base / "wbtable"
+    path = base / "sheetlight"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
