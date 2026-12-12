@@ -405,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/save":
                 with LOCK:
                     target = body.get("path")
-                    out = doc().save(target)
+                    out = doc().save(target, formats=body.get("formats") or {})
                     STATE["cache"] = query.QueryCache(10)
                     return self._json({"saved": str(out), "dirty": doc().is_dirty()})
             if u.path == "/api/open":

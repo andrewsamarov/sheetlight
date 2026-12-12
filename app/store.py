@@ -593,7 +593,7 @@ class Document:
         self.redo.clear()
         self.dirty = False
 
-    def save(self, target=None, backup=True) -> Path:
+    def save(self, target=None, backup=True, formats: dict | None = None) -> Path:
         import xlsxwriter
 
         target = Path(target).expanduser().resolve() if target else self.path
@@ -610,7 +610,17 @@ class Document:
         if can_patch:
             if backup and target.exists():
                 shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
-            patch_save(self.path, target, changes, kinds)
+            by_sheet = {}
+            for sheet_name, cols in (formats or {}).items():
+                try:
+                    s = self.sheet(sheet_name)
+                except KeyError:
+                    continue
+                idx = {s.column_names.index(name): fmt for name, fmt in cols.items()
+                       if name in s.column_names and fmt in {"int", "money", "pct", "date"}}
+                if idx:
+                    by_sheet[s.sheet_name if hasattr(s, "sheet_name") else sheet_name] = idx
+            patch_save(self.path, target, changes, kinds, by_sheet)
             self._absorb_patches()
             self.path = target
             return target

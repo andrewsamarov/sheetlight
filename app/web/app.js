@@ -122,6 +122,10 @@ async function setSheet(name) {
 
 function fmtKey() { return "fmt:" + ((S.meta && S.meta.path) || "") + ":" + S.sheet; }
 
+function currentFormats() {
+  return Object.keys(S.formats).length ? { [S.sheet]: { ...S.formats } } : {};
+}
+
 function loadFormats() {
   try { return JSON.parse(localStorage.getItem(fmtKey()) || "{}"); } catch (e) { return {}; }
 }
@@ -780,7 +784,7 @@ async function saveDoc(asCopy) {
     path = prompt("Сохранить как (путь к файлу):", base + " (копия).xlsx");
     if (!path) return;
   }
-  const res = await jpost("/api/save", path ? { path } : {});
+  const res = await jpost("/api/save", path ? { path, formats: currentFormats() } : { formats: currentFormats() });
   S.meta = await api("/api/meta");
   showFileName();
   toast("Сохранено: " + res.saved);

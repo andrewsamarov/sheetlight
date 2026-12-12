@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import io
 import re
@@ -90,6 +91,146 @@ def _date_styles(z: zipfile.ZipFile) -> set[int]:
             if fmt in builtin_date or custom.get(fmt):
                 out.add(i)
     return out
+
+
+# ------------------------------------------------------- форматы чисел в файл
+NUMFMT_CODES = {
+    "int": "0",
+    "money": '# ##0.00\\ "₽"',
+    "pct": "0.0%",
+    "date": "DD.MM.YYYY",
+}
+CELL_TAG = re.compile(rb"<c\s+([^>]*?)(/?)>")
+ATTR_PAT = re.compile(rb'([\w:]+)="([^"]*)"')
+
+
+def _styles_with_formats(z: zipfile.ZipFile, wanted: set[str]):
+    """Возвращает (новый styles.xml или None, xf_for(base_s, fmt) -> индекс).
+
+    Форматы добавляются как новые cellXfs, склонированные с исходного стиля
+    ячейки: жирный/заливка сохраняются, меняется только numFmtId.
+    """
+    if not wanted:
+        return None, (lambda base, fmt: base)
+    try:
+        raw = z.read("xl/styles.xml")
+    except KeyError:
+        return None, (lambda base, fmt: base)
+    root = etree.fromstring(raw)
+    numfmts = root.find(f"{{{NS_MAIN}}}numFmts")
+    if numfmts is None:
+        numfmts = etree.SubElement(root, f"{{{NS_MAIN}}}numFmts")
+        root.remove(numfmts)
+        root.insert(0, numfmts)
+    existing = {int(nf.get("numFmtId")): (nf.get("formatCode") or "") for nf in numfmts}
+    code_to_id = {code: i for i, code in existing.items()}
+    next_id = max([163, *existing.keys()]) + 1
+    fmt_id: dict[str, int] = {}
+    for fmt in wanted:
+        code = NUMFMT_CODES[fmt]
+        if code not in code_to_id:
+            nf = etree.SubElement(numfmts, f"{{{NS_MAIN}}}numFmt")
+            nf.set("numFmtId", str(next_id))
+            nf.set("formatCode", code)
+            code_to_id[code] = next_id
+            next_id += 1
+        fmt_id[fmt] = code_to_id[code]
+    numfmts.set("count", str(len(numfmts)))
+    cellxfs = root.find(f"{{{NS_MAIN}}}cellXfs")
+    if cellxfs is None:
+        return None, (lambda base, fmt: base)
+    built: dict[tuple[int, str], int] = {}
+
+    def xf_for(base: int, fmt: str) -> int:
+        key = (base, fmt)
+        if key in built:
+            return built[key]
+        try:
+            source = cellxfs[base]
+        except IndexError:
+            source = cellxfs[0]
+        clone = copy.deepcopy(source)
+        clone.set("numFmtId", str(fmt_id[fmt]))
+        clone.set("applyNumberFormat", "1")
+        cellxfs.append(clone)
+        idx = len(cellxfs) - 1
+        built[key] = idx
+        return idx
+
+    for fmt in wanted:          # xf должны попасть в файл до сериализации
+        for base in range(min(len(cellxfs), 64)):
+            xf_for(base, fmt)
+    cellxfs.set("count", str(len(cellxfs)))
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), xf_for
+
+
+STYLE_ATTR = re.compile(rb'\bs="(\d+)"')
+COL_OF_TAG = re.compile(rb'<c\s+r="([A-Z]+)')
+
+
+def _formats_pattern(formats: dict[int, str]) -> re.Pattern:
+    letters = b"|".join(re.escape(col_letters(c).encode()) for c in sorted(formats, reverse=True))
+    return re.compile(rb'<c\s+r="(?:' + letters + rb')\d+"[^>]*?(?:/>|>)')
+
+
+def _apply_formats(row_xml: bytes, formats: dict[int, str], xf_for) -> bytes:
+    """Проставляет s ячейкам нужных колонок: формат живёт в стиле ячейки."""
+    if not formats:
+        return row_xml
+    pattern = _formats_pattern(formats)
+
+    def once(m: re.Match) -> bytes:
+        tag = m.group(0)
+        col = col_index(COL_OF_TAG.match(tag).group(1).decode("ascii"))
+        fmt = formats.get(col)
+        if not fmt:
+            return tag
+        style = STYLE_ATTR.search(tag)
+        base = int(style.group(1)) if style else 0
+        new = xf_for(base, fmt)
+        if style:
+            return tag[:style.start()] + b's="%d"' % new + tag[style.end():]
+        return tag.replace(b"<c ", b'<c s="%d" ' % new, 1)
+
+    return pattern.sub(once, row_xml)
+
+
+def _patch_cols(chunk: bytes, formats: dict[int, str], xf_for) -> bytes:
+    """Ставит формат на колонку: <col style=... customFormat="1">.
+
+    Ячейки без собственного s наследуют стиль колонки — в выгрузках это все
+    данные, поэтому переписывать 143 тысячи строк не нужно (иначе сохранение
+    растягивалось с 4 до 23 секунд).
+    """
+    if not formats:
+        return chunk
+    start = chunk.find(b"<cols>")
+    end = chunk.find(b"</cols>")
+    wanted = {col: xf_for(0, fmt) for col, fmt in formats.items()}
+    if start >= 0 and end > start:
+        head, body, tail = chunk[:start], chunk[start + 6:end], chunk[end + 7:]
+        try:
+            node = etree.fromstring(b'<cols xmlns="' + NS_MAIN.encode() + b'">' + body + b"</cols>")
+        except etree.XMLSyntaxError:
+            return chunk
+        for col, style in wanted.items():
+            span = next((c for c in node if int(c.get("min") or 0) <= col + 1 <= int(c.get("max") or 0)), None)
+            if span is None:
+                span = etree.SubElement(node, f"{{{NS_MAIN}}}col")
+                span.set("min", str(col + 1))
+                span.set("max", str(col + 1))
+            span.set("style", str(style))
+        node.set("count", str(len(node))) if node.get("count") else None
+        fixed = etree.tostring(node)
+        fixed = fixed.replace(b' xmlns="' + NS_MAIN.encode() + b'"', b"")
+        return head + fixed + tail
+    add = "".join(f'<col min="{c + 1}" max="{c + 1}" style="{s}"/>'
+                  for c, s in sorted(wanted.items()))
+    node = ("<cols>" + add + "</cols>").encode()
+    idx = chunk.find(b"<sheetData")
+    if idx < 0:
+        return chunk
+    return chunk[:idx] + node + chunk[idx:]
 
 
 # ------------------------------------------------------------- запись ячейки
@@ -204,12 +345,14 @@ def _insert_sorted(row, cell, idx: int) -> None:
 
 def _rewrite_sheet(src: zipfile.ZipFile, sheet_path: str, out,
                    changes: dict[tuple[int, int], object], kinds: dict[int, str],
-                   date_styles: set[int]) -> None:
+                   date_styles: set[int], formats: dict[int, str] | None = None,
+                   xf_for=None) -> None:
     """Потоково переписывает XML листа, меняя только нужные строки."""
     rows_changed: dict[int, dict[int, object]] = {}
     for (r, c), v in changes.items():
         rows_changed.setdefault(r, {})[c] = v
 
+    cols_done = False
     with src.open(sheet_path) as f:
         buf = b""
         done = False
@@ -227,17 +370,25 @@ def _rewrite_sheet(src: zipfile.ZipFile, sheet_path: str, out,
                 if j < 0:
                     break
                 row_xml = buf[i:j + len(ROW_END)]
-                out.write(buf[:i])
+                prefix = buf[:i]
+                if formats and not cols_done:
+                    prefix = _patch_cols(prefix, formats, xf_for)
+                    cols_done = True
+                out.write(prefix)
                 m = re.match(rb'<row [^>]*?r="(\d+)"', row_xml)
                 number = int(m.group(1)) if m else -1
                 data_row = number - 2          # строка 1 — заголовок
                 if data_row in rows_changed:
                     row_xml = _patch_row(row_xml, rows_changed.pop(data_row), kinds, date_styles)
+                if formats:
+                    row_xml = _apply_formats(row_xml, formats, xf_for)
                 out.write(row_xml)
                 buf = buf[j + len(ROW_END):]
             if done:
                 break
     if buf:
+        if formats and not cols_done:
+            buf = _patch_cols(buf, formats, xf_for)
         out.write(buf)
 
 
@@ -255,7 +406,8 @@ def _force_recalc(workbook_xml: bytes) -> bytes:
 
 def save_patched(src_path: str | Path, dst_path: str | Path,
                  changes_by_sheet: dict[str, dict[tuple[int, int], object]],
-                 kinds_by_sheet: dict[str, dict[int, str]] | None = None) -> Path:
+                 kinds_by_sheet: dict[str, dict[int, str]] | None = None,
+                 formats_by_sheet: dict[str, dict[int, str]] | None = None) -> Path:
     """Копирует xlsx и меняет только указанные ячейки.
 
     changes_by_sheet: {имя листа: {(строка, столбец): значение}}
@@ -264,10 +416,11 @@ def save_patched(src_path: str | Path, dst_path: str | Path,
     src_path = Path(src_path)
     dst_path = Path(dst_path)
     kinds_by_sheet = kinds_by_sheet or {}
+    formats_by_sheet = formats_by_sheet or {}
     tmp = dst_path.with_suffix(dst_path.suffix + ".tmp")
 
     try:
-        _copy_with_patches(src_path, tmp, changes_by_sheet, kinds_by_sheet)
+        _copy_with_patches(src_path, tmp, changes_by_sheet, kinds_by_sheet, formats_by_sheet)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -277,16 +430,21 @@ def save_patched(src_path: str | Path, dst_path: str | Path,
 
 def _copy_with_patches(src_path: Path, tmp: Path,
                        changes_by_sheet: dict[str, dict[tuple[int, int], object]],
-                       kinds_by_sheet: dict[str, dict[int, str]]) -> None:
+                       kinds_by_sheet: dict[str, dict[int, str]],
+                       formats_by_sheet: dict[str, dict[int, str]] | None = None) -> None:
+    formats_by_sheet = formats_by_sheet or {}
     with zipfile.ZipFile(src_path) as zin:
         sheet_map = _read_sheet_map(zin)
         date_styles = _date_styles(zin)
+        wanted = {f for fmts in formats_by_sheet.values() for f in fmts.values()}
+        styles_bytes, xf_for = _styles_with_formats(zin, wanted)
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=COMPRESSLEVEL) as zout:
             for info in zin.infolist():
                 data_name = info.filename
                 target_sheet = next((name for name, path in sheet_map.items()
                                      if path == data_name), None)
-                if target_sheet and changes_by_sheet.get(target_sheet):
+                has_formats = bool(target_sheet and formats_by_sheet.get(target_sheet))
+                if target_sheet and (changes_by_sheet.get(target_sheet) or has_formats):
                     # Имя, а не ZipInfo из исходного архива: zout.open() мутирует
                     # header_offset у переданного объекта, после чего чтение листа
                     # через zin отдаёт чужую часть архива. По имени zipfile берёт
@@ -294,9 +452,12 @@ def _copy_with_patches(src_path: Path, tmp: Path,
                     with zout.open(info.filename, "w") as raw:
                         out = io.BufferedWriter(raw, 1 << 20)
                         _rewrite_sheet(zin, data_name, out,
-                                       dict(changes_by_sheet[target_sheet]),
-                                       kinds_by_sheet.get(target_sheet, {}), date_styles)
+                                       dict(changes_by_sheet.get(target_sheet) or {}),
+                                       kinds_by_sheet.get(target_sheet, {}), date_styles,
+                                       formats_by_sheet.get(target_sheet), xf_for)
                         out.flush()
+                elif data_name == "xl/styles.xml" and styles_bytes is not None:
+                    zout.writestr(info, styles_bytes)
                 elif data_name == "xl/workbook.xml":
                     zout.writestr(info, _force_recalc(zin.read(data_name)))
                 else:

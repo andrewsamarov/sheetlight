@@ -137,3 +137,18 @@ def test_large_workbook_is_fast(tmp_path):
     ws_out = openpyxl.load_workbook(out, read_only=True)["Данные"]
     rows = list(ws_out.iter_rows(min_row=2, max_row=3, values_only=True))
     assert rows[0][1] == "правка 0"
+
+def test_number_formats_are_written_to_file(styled_xlsx, tmp_path):
+    from app.xlsx_patch import save_patched
+
+    out = tmp_path / "formatted.xlsx"
+    save_patched(styled_xlsx, out, {"Данные": {(0, 1): 1500.0}},
+                 formats_by_sheet={"Данные": {1: "money", 0: "int"}})
+    wb = openpyxl.load_workbook(out)
+    ws = wb["Данные"]
+    assert "₽" in ws.cell(row=2, column=2).number_format
+    assert ws.cell(row=2, column=1).number_format == "0"
+    # оформление исходника не потеряно
+    assert ws["A2"].font.bold is True
+    assert ws.column_dimensions["A"].width == 30
+    wb.close()
