@@ -1136,7 +1136,7 @@ async function doUndo() {
   await refreshDirtyFlag();
   S.pages.clear();
   await reload();
-  toast("Отменено");
+  toast(res.changed && res.changed.count > 1 ? `Отменено: ${res.changed.count} ${cellsWord(res.changed.count)}` : "Отменено");
 }
 async function doRedo() {
   const res = await jpost("/api/redo", {});
@@ -1144,7 +1144,7 @@ async function doRedo() {
   await refreshDirtyFlag();
   S.pages.clear();
   await reload();
-  toast("Повторено");
+  toast(res.changed && res.changed.count > 1 ? `Повторено: ${res.changed.count} ${cellsWord(res.changed.count)}` : "Повторено");
 }
 
 /* -------------------------------------------------------- клавиатура */

@@ -317,6 +317,7 @@ class Document:
         self.sheets: list[Sheet] = []
         self.undo: list[tuple] = []
         self.redo: list[tuple] = []
+        self._group = 0
         self.dirty = False
         self.preview = False
         self.structural = False
@@ -515,7 +516,7 @@ class Document:
         s = self.sheet(sheet_name)
         raw = self._coerce(s.kinds[c], raw)
         old = s.set(r, c, raw)
-        self.undo.append((s.name, r, c, old))
+        self.undo.append((s.name, r, c, old, self._group))
         self.redo.clear()
         self.dirty = True
         return s.value(r, c)
@@ -534,7 +535,7 @@ class Document:
                 raw = self._coerce(s.kinds[c], val)
                 old = s.patches.get((r, c), MISSING)
                 s.patches[(r, c)] = ("f", raw) if isinstance(raw, str) and raw.startswith("=") else ("v", raw)
-                self.undo.append((s.name, r, c, old))
+                self.undo.append((s.name, r, c, old, self._group))
                 n += 1
         s._cols.clear()
         s._fcache.clear()
@@ -543,27 +544,43 @@ class Document:
         self.dirty = True
         return n
 
+    def begin_group(self) -> None:
+        """Начать шаг отмены: все правки до следующего вызова отменяются разом."""
+        self._group += 1
+
     def undo_last(self):
         if not self.undo:
             return None
-        name, r, c, old = self.undo.pop()
-        s = self.sheet(name)
-        cur = s.patches.get((r, c), MISSING)
-        s.restore(r, c, old)
-        self.redo.append((name, r, c, cur))
+        group = self.undo[-1][4]
+        last = None
+        count = 0
+        while self.undo and self.undo[-1][4] == group:
+            name, r, c, old, g = self.undo.pop()
+            s = self.sheet(name)
+            cur = s.patches.get((r, c), MISSING)
+            s.restore(r, c, old)
+            self.redo.append((name, r, c, cur, g))
+            last = {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+            count += 1
         self.dirty = True
-        return {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+        return {**(last or {}), "count": count}
 
     def redo_last(self):
         if not self.redo:
             return None
-        name, r, c, new = self.redo.pop()
-        s = self.sheet(name)
-        cur = s.patches.get((r, c), MISSING)
-        s.restore(r, c, new)
-        self.undo.append((name, r, c, cur))
+        group = self.redo[-1][4]
+        last = None
+        count = 0
+        while self.redo and self.redo[-1][4] == group:
+            name, r, c, new, g = self.redo.pop()
+            s = self.sheet(name)
+            cur = s.patches.get((r, c), MISSING)
+            s.restore(r, c, new)
+            self.undo.append((name, r, c, cur, g))
+            last = {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+            count += 1
         self.dirty = True
-        return {"sheet": name, "row": r, "col": c, "value": s.value(r, c)}
+        return {**(last or {}), "count": count}
 
     # --- сохранение
     def _collect_changes(self):

@@ -389,6 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "dirty": doc().is_dirty()})
             if u.path == "/api/edit-batch":
                 with LOCK:
+                    doc().begin_group()
                     n = doc().edit_many(body["sheet"], int(body["row"]), int(body["col"]), body.get("rows") or [])
                     STATE["cache"].clear()
                     return self._json({"applied": n, "dirty": doc().is_dirty()})
@@ -400,6 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                     case = bool(body.get("case"))
                     if not find:
                         return self._json({"changed": 0})
+                    doc().begin_group()
                     s = doc().sheet(sheet_name)
                     changed = 0
                     flags = 0 if case else re.IGNORECASE

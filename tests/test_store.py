@@ -201,3 +201,19 @@ def test_structural_save_rewrites_values(sample_xlsx, tmp_path):
     assert ws.cell(row=3, column=1).value == "после вставки"
     assert ws.cell(row=4, column=1).value == "Тоник"
     wb.close()
+
+
+def test_grouped_undo_restores_whole_operation(sample_xlsx):
+    from app.store import Document
+
+    doc = Document.open(sample_xlsx)
+    s = doc.sheets[0]
+    doc.begin_group()
+    for r in range(3):
+        doc.edit(s.name, r, 0, f"правка {r}")
+    res = doc.undo_last()
+    assert res["count"] == 3
+    assert doc.sheets[0].raw(0, 0) == "Крем"
+    assert doc.sheets[0].raw(2, 0) == "Сыворотка"
+    doc.redo_last()
+    assert doc.sheets[0].raw(0, 0) == "правка 0"
