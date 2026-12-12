@@ -804,14 +804,29 @@ function openReplace() {
 async function runReplace() {
   const find = $("#rFind").value;
   if (!find) { toast("Введите, что искать"); return; }
-  const res = await jpost("/api/replace", {
+  const payload = {
     sheet: S.sheet, find, replace: $("#rRep").value, case: $("#rCase").checked,
-  });
+  };
+  let res = await jpost("/api/replace", payload);
+  if (res.too_many) {
+    toast(`Слишком много совпадений: ${nfInt.format(res.too_many)} при пределе ${nfInt.format(res.limit)} — сузьте поиск`);
+    return;
+  }
+  if (res.need_confirm) {
+    const ok = await askConfirm(
+      `Совпадений: ${nfInt.format(res.need_confirm)}. Заменить все? Это одна операция отмены.`, "Заменить");
+    if (!ok) return;
+    res = await jpost("/api/replace", { ...payload, force: true });
+  }
   $("#popReplace").classList.remove("show");
   S.pages.clear();
   await reload();
   if (S.meta) S.meta.dirty = res.dirty;
   showFileName();
+  if (res.same) {
+    toast("Искать и заменять — одно и то же");
+    return;
+  }
   if (res.changed) {
     toast(`Заменено: ${res.changed} ${cellsWord(res.changed)}` + (res.skipped ? ` · пропущено ${res.skipped}` : ""));
   } else if (res.skipped) {

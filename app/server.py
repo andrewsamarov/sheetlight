@@ -395,60 +395,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"applied": n, "dirty": doc().is_dirty()})
             if u.path == "/api/replace":
                 with LOCK:
-                    sheet_name = body["sheet"]
-                    find = str(body.get("find") or "")
-                    repl = str(body.get("replace") or "")
-                    case = bool(body.get("case"))
-                    if not find:
-                        return self._json({"changed": 0, "skipped": 0})
+                    from .replace import replace_in_sheet
 
-                    def as_number(text: str):
-                        cleaned = text.strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
-                        try:
-                            return float(cleaned)
-                        except ValueError:
-                            return None
-
-                    find_num = as_number(find)
-                    repl_num = as_number(repl) if repl else None
-                    doc().begin_group()
-                    s = doc().sheet(sheet_name)
-                    changed = 0
-                    skipped = 0
-                    flags = 0 if case else re.IGNORECASE
-                    for ci, name in enumerate(s.column_names):
-                        col = s.table.column(ci)
-                        kind = s.kinds[ci]
-                        if pa.types.is_string(col.type) or pa.types.is_large_string(col.type):
-                            rows = pc.indices_nonzero(pc.match_substring(col, find, ignore_case=not case)).to_pylist()
-                            for r in rows:
-                                cur = s.value(r, ci)
-                                if not isinstance(cur, str):
-                                    continue
-                                if (case and find not in cur) or (not case and find.lower() not in cur.lower()):
-                                    continue
-                                new_value = re.sub(re.escape(find), repl, cur, count=0, flags=flags)
-                                if new_value != cur:
-                                    doc().edit(sheet_name, r, ci, new_value)
-                                    changed += 1
-                            continue
-                        if find_num is None:
-                            continue
-                        numeric = pa.types.is_integer(col.type) or pa.types.is_floating(col.type)
-                        if not numeric:
-                            continue
-                        try:
-                            mask = pc.equal(pc.cast(col, pa.float64()), pa.scalar(find_num, pa.float64()))
-                        except Exception:  # noqa: BLE001
-                            continue
-                        for r in pc.indices_nonzero(mask).to_pylist():
-                            if repl_num is None:
-                                skipped += 1
-                                continue
-                            doc().edit(sheet_name, r, ci, repl_num)
-                            changed += 1
+                    result = replace_in_sheet(doc(), body["sheet"], body.get("find", ""),
+                                              body.get("replace", ""), bool(body.get("case")),
+                                              bool(body.get("force")))
                     STATE["cache"].clear()
-                    return self._json({"changed": changed, "skipped": skipped, "dirty": doc().is_dirty()})
+                    result["dirty"] = doc().is_dirty()
+                    return self._json(result)
             if u.path in ("/api/insert-rows", "/api/delete-rows", "/api/insert-cols", "/api/delete-cols"):
                 with LOCK:
                     sheet_name = body["sheet"]
