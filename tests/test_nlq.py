@@ -63,3 +63,18 @@ def test_column_found_in_question_without_keyword():
     a = parse("сколько было по Бренд", COLUMNS)
     assert a.aggregate == "count"
     assert a.column == "Бренд"
+
+def test_complex_question_is_rejected_not_answered_wrongly():
+    a = parse("сравни средний чек по брендам и покажи те, где падение больше 15%", COLUMNS)
+    assert a.confident is False
+    assert a.notes
+
+
+def test_sum_over_text_column_is_rejected():
+    a = parse("сумма по столбцу Бренд", COLUMNS)
+    assert a.confident is False
+
+
+def test_simple_count_is_confident():
+    a = parse("сколько строк в таблице", COLUMNS)
+    assert a.confident is True

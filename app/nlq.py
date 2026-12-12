@@ -36,10 +36,12 @@ class Ask:
     column: str | None = None
     filters: list[dict] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    confident: bool = True
 
     def to_dict(self) -> dict:
         return {"text": self.text, "aggregate": self.aggregate,
-                "column": self.column, "filters": self.filters, "notes": self.notes}
+                "column": self.column, "filters": self.filters,
+                "notes": self.notes, "confident": self.confident}
 
 
 def _low(text: str) -> str:
@@ -135,4 +137,31 @@ def parse(text: str, columns: list[dict]) -> Ask:
                 else:
                     ask.filters.append({"col": col_name, "op": "in", "values": [value]})
                 break
+
+    ask.confident = _check(ask, columns)
     return ask
+
+
+GROUP_HINTS = ("по бренд", "по категор", "по склад", "по месяц", "по предмет",
+               "сравн", "сгруппир", "топ-", "тренд", "динамик")
+
+
+def _check(ask: Ask, columns: list[dict]) -> bool:
+    """Проверка правдоподобия: лучше честно сказать «не понял», чем соврать."""
+    kinds = {c["name"]: c.get("kind") for c in columns}
+    low = _norm(ask.text)
+
+    if any(h in low for h in GROUP_HINTS):
+        ask.notes.append("похоже на группировку/сравнение — правила этого не умеют")
+        return False
+    if ask.aggregate in ("sum", "avg", "max", "min"):
+        if not ask.column:
+            ask.notes.append("не понял, по какому столбцу считать")
+            return False
+        if kinds.get(ask.column) != "num":
+            ask.notes.append(f"«{ask.column}» — не числовой столбец, считать нечего")
+            return False
+    if ask.aggregate is None and not ask.filters:
+        ask.notes.append("не нашёл ни действия, ни условий")
+        return False
+    return True
