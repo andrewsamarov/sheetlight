@@ -228,3 +228,19 @@ def test_state_and_cache_live_outside_app_dir():
     assert state.is_dir() and cache.is_dir()
     assert app not in state.parents and state != app
     assert cache.parent == state
+
+
+def test_formula_new_functions_roundtrip(sample_xlsx, tmp_path):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    value = doc.edit(sheet.name, 0, 3, '=SUMIF(B1:B5,"Уход",C1:C5)')
+    assert value == pytest.approx(1234.5 + 890.0 + 2190.25)
+    assert doc.edit(sheet.name, 1, 3, '=COUNTIF(C1:C5,">1000")') == 2
+    assert doc.edit(sheet.name, 2, 3, '=IFERROR(C1/0,"делитель ноль")') == "делитель ноль"
+    out = tmp_path / "out.xlsx"
+    doc.save(out)
+    wb = openpyxl.load_workbook(out)
+    ws = wb.active
+    assert ws["D2"].value == '=SUMIF(B1:B5,"Уход",C1:C5)'
+    assert ws["D3"].value == '=COUNTIF(C1:C5,">1000")'
+    assert ws["D4"].value == '=IFERROR(C1/0,"делитель ноль")'

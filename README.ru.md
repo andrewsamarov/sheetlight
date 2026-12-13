@@ -36,8 +36,12 @@ Sheetlight открывает большие xlsx и csv, даёт фильтр�
 с кэшем значения и `fullCalcOnLoad`, поэтому Excel не показывает нули после
 переоткрытия.
 
-Формулы: SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ROUND, ABS, IF, AND, OR, NOT, ссылки,
-диапазоны, `'Лист'!A1`.
+Формулы: SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ABS, PRODUCT, ROUND, ROUNDUP,
+ROUNDDOWN, INT, MOD, POWER, SQRT, SIGN, CEILING, FLOOR, IF, IFERROR, AND, OR, NOT,
+COUNTIF, SUMIF, AVERAGEIF, VLOOKUP, LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER,
+CONCAT, CONCATENATE, SUBSTITUTE, FIND, VALUE, ISBLANK, ISNUMBER, ISTEXT. Критерии в
+COUNTIF и SUMIF понимают числа, текст, `>`/`<`/`<>` и шаблоны `*`/`?`. Ссылки на
+ячейки и `'Лист'!A1` работают везде.
 
 Есть необязательная панель «Спросить»: вопрос уходит в любой OpenAI-совместимый API,
 обратно приходят условия фильтра. Пока ключ не настроен, панель скрыта. На сторону

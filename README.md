@@ -37,8 +37,12 @@ rewritten in the sheet XML, so styles, column widths, merged cells and charts su
 Formulas are written with a cached value and `fullCalcOnLoad`, which keeps Excel from
 showing zeros after reopening.
 
-Formulas cover the usual set: SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ROUND, ABS, IF,
-AND, OR, NOT, cell references, ranges and `'Sheet'!A1`.
+Formulas: SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ABS, PRODUCT, ROUND, ROUNDUP,
+ROUNDDOWN, INT, MOD, POWER, SQRT, SIGN, CEILING, FLOOR, IF, IFERROR, AND, OR, NOT,
+COUNTIF, SUMIF, AVERAGEIF, VLOOKUP, LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER,
+CONCAT, CONCATENATE, SUBSTITUTE, FIND, VALUE, ISBLANK, ISNUMBER, ISTEXT. Criteria in
+COUNTIF and SUMIF accept numbers, text, `>`/`<`/`<>` and `*`/`?` wildcards. Cell
+references and `'Sheet'!A1` work everywhere.
 
 There is an optional Ask panel that sends a question to an OpenAI-compatible API and
 shows the filter conditions it suggests. It stays hidden until you configure a key, and

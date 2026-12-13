@@ -1,11 +1,16 @@
 """Минимальный, но честный движок формул: разбор и вычисление.
 
-Поддержка: числа, строки, логические значения, ссылки A1/$A$1, диапазоны A1:C10,
-ссылки на другой лист ('Лист 1'!A1), операторы + - * / ^ % & и сравнения,
-функции SUM COUNT COUNTA AVERAGE MIN MAX ROUND ABS IF AND OR NOT.
+Поддержка: числа, строки, TRUE/FALSE, ссылки A1/$A$1, диапазоны A1:C10, ссылки на
+другой лист ('Лист 1'!A1), операторы + - * / ^ % & и сравнения.
+
+Функции (42): SUM AVERAGE COUNT COUNTA MIN MAX ABS PRODUCT ROUND ROUNDUP ROUNDDOWN
+INT MOD POWER SQRT SIGN CEILING FLOOR IF IFERROR AND OR NOT COUNTIF SUMIF AVERAGEIF
+VLOOKUP LEN LEFT RIGHT MID TRIM UPPER LOWER CONCAT CONCATENATE SUBSTITUTE FIND VALUE
+ISBLANK ISNUMBER ISTEXT.
 """
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable
 
@@ -138,6 +143,8 @@ class Parser:
         if kind == "ref":
             return ("ref", val, None)
         if kind == "name":
+            if val.upper() in ("TRUE", "FALSE", "ИСТИНА", "ЛОЖЬ"):
+                return ("lit", val.upper() in ("TRUE", "ИСТИНА"))
             if self.peek() == ("op", "("):
                 return self.call(val)
             raise FormulaError("#ИМЯ", f"неизвестное имя {val}")
@@ -161,6 +168,10 @@ class Parser:
             self.depth -= 1
         self.expect(")")
         key = name.upper()
+        if key == "IFERROR":
+            if len(args) != 2:
+                raise FormulaError("#ЗНАЧ", "IFERROR: нужно два аргумента")
+            return ("call", key, args)
         if key not in FUNCS:
             raise FormulaError("#ИМЯ", f"неизвестная функция {name}")
         lo, hi = FUNCS[key][1], FUNCS[key][2]
@@ -269,6 +280,262 @@ def fn_not(args):
     return args[0] in (None, "", 0, False)
 
 
+
+def fn_roundup(args):
+    return _round_dir(args, up=True)
+
+
+def fn_rounddown(args):
+    return _round_dir(args, up=False)
+
+
+def _round_dir(args, up: bool):
+    x = _num(args[0])
+    digits = int(_num(args[1])) if len(args) > 1 else 0
+    q = 10 ** digits
+    scaled = x * q
+    v = math.ceil(scaled) if up else math.floor(scaled)
+    return v / q
+
+
+def fn_int(args):
+    return float(math.floor(_num(args[0])))
+
+
+def fn_mod(args):
+    a, b = _num(args[0]), _num(args[1])
+    if b == 0:
+        raise FormulaError("#ДЕЛ0", "деление на ноль")
+    return a - b * math.floor(a / b)
+
+
+def fn_power(args):
+    return _num(args[0]) ** _num(args[1])
+
+
+def fn_sqrt(args):
+    x = _num(args[0])
+    if x < 0:
+        raise FormulaError("#ЧИСЛО", "корень из отрицательного")
+    return math.sqrt(x)
+
+
+def fn_sign(args):
+    x = _num(args[0])
+    return 0.0 if x == 0 else (1.0 if x > 0 else -1.0)
+
+
+def fn_product(args):
+    vals = [_num(v) for v in _flat(args) if v not in (None, "")]
+    out = 1.0
+    for v in vals:
+        out *= v
+    return out
+
+
+def fn_ceiling(args):
+    x = _num(args[0])
+    sig = abs(_num(args[1])) if len(args) > 1 else 1.0
+    if sig == 0:
+        return 0.0
+    return math.ceil(x / sig) * sig
+
+
+def fn_floor(args):
+    x = _num(args[0])
+    sig = abs(_num(args[1])) if len(args) > 1 else 1.0
+    if sig == 0:
+        return 0.0
+    return math.floor(x / sig) * sig
+
+
+# ---------------------------------------------------------------- текст
+def fn_len(args):
+    return float(len(_text(args[0])))
+
+
+def fn_left(args):
+    n = int(_num(args[1])) if len(args) > 1 else 1
+    return _text(args[0])[:max(0, n)]
+
+
+def fn_right(args):
+    n = int(_num(args[1])) if len(args) > 1 else 1
+    s = _text(args[0])
+    return s[-n:] if n > 0 else ""
+
+
+def fn_mid(args):
+    s = _text(args[0])
+    start = int(_num(args[1]))
+    length = int(_num(args[2]))
+    if start < 1 or length < 0:
+        raise FormulaError("#ЗНАЧ", "MID: неверная позиция")
+    return s[start - 1:start - 1 + length]
+
+
+def fn_trim(args):
+    return re.sub(r"\s+", " ", _text(args[0])).strip()
+
+
+def fn_upper(args):
+    return _text(args[0]).upper()
+
+
+def fn_lower(args):
+    return _text(args[0]).lower()
+
+
+def fn_concat(args):
+    return "".join(_text(v) for v in _flat(args))
+
+
+def fn_substitute(args):
+    text = _text(args[0])
+    old = _text(args[1])
+    new = _text(args[2])
+    if not old:
+        return text
+    if len(args) > 3:
+        nth = int(_num(args[3]))
+        if nth <= 0:
+            raise FormulaError("#ЗНАЧ", "SUBSTITUTE: номер вхождения от 1")
+        parts = text.split(old)
+        if nth >= len(parts):
+            return text
+        return old.join(parts[:nth]) + new + old.join(parts[nth:])
+    return text.replace(old, new)
+
+
+def fn_find(args):
+    needle, hay = _text(args[0]), _text(args[1])
+    start = int(_num(args[2])) if len(args) > 2 else 1
+    pos = hay.find(needle, start - 1)
+    if pos < 0:
+        raise FormulaError("#ЗНАЧ", "FIND: не найдено")
+    return float(pos + 1)
+
+
+def fn_value(args):
+    return _num(args[0])
+
+
+# ---------------------------------------------------------------- условия
+def _criterion(crit):
+    """Возвращает функцию проверки значения по критерию Excel."""
+    if isinstance(crit, bool):
+        return lambda v: v is crit
+    if isinstance(crit, (int, float)):
+        return lambda v: not isinstance(v, bool) and _safe_num(v) == float(crit)
+    s = str(crit if crit is not None else "").strip()
+    m = re.match(r"^(<=|>=|<>|=|<|>)(.*)$", s)
+    op, rest = (m.group(1), m.group(2).strip()) if m else ("=", s)
+    num = _safe_num(rest)
+    if num is not None and rest != "":
+        def numeric(v):
+            x = _safe_num(v)
+            return False if x is None else _compare(op if op != "=" else "=", x, num)
+        return numeric
+    if "*" in rest or "?" in rest:
+        pattern = "^" + re.escape(rest).replace(r"\*", ".*").replace(r"\?", ".") + "$"
+        rx = re.compile(pattern, re.IGNORECASE)
+        return lambda v: bool(rx.match(_text(v)))
+    if op == "=":
+        return lambda v: _text(v).lower() == rest.lower()
+    if op == "<>":
+        return lambda v: v not in (None, "") and _text(v).lower() != rest.lower()
+    return lambda v: _compare(op, _text(v).lower(), rest.lower())
+
+
+def _safe_num(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return float(v)
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).replace("\u00a0", "").replace(" ", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _pairs(crit_range, value_range):
+    rows = crit_range if isinstance(crit_range, list) else [[crit_range]]
+    vals = value_range if isinstance(value_range, list) else [[value_range]]
+    flat_c = [v for row in rows for v in (row if isinstance(row, list) else [row])]
+    flat_v = [v for row in vals for v in (row if isinstance(row, list) else [row])]
+    return flat_c, flat_v
+
+
+def fn_countif(args):
+    crit = _criterion(args[1])
+    flat, _ = _pairs(args[0], args[0])
+    return float(sum(1 for v in flat if crit(v)))
+
+
+def fn_sumif(args):
+    crit = _criterion(args[1])
+    flat, vals = _pairs(args[0], args[2] if len(args) > 2 else args[0])
+    total = 0.0
+    for i, v in enumerate(flat):
+        if crit(v) and i < len(vals):
+            total += _num(vals[i])
+    return total
+
+
+def fn_averageif(args):
+    crit = _criterion(args[1])
+    flat, vals = _pairs(args[0], args[2] if len(args) > 2 else args[0])
+    picked = [_num(vals[i]) for i, v in enumerate(flat) if crit(v) and i < len(vals) and vals[i] not in (None, "")]
+    if not picked:
+        raise FormulaError("#ДЕЛ0", "AVERAGEIF: нет подходящих значений")
+    return sum(picked) / len(picked)
+
+
+def fn_vlookup(args):
+    needle = args[0]
+    table = args[1] if isinstance(args[1], list) else [[args[1]]]
+    col = int(_num(args[2]))
+    approximate = bool(args[3]) if len(args) > 3 else False
+    if col < 1:
+        raise FormulaError("#ЗНАЧ", "VLOOKUP: номер столбца от 1")
+    found = None
+    best = None
+    for row in table:
+        if not isinstance(row, list):
+            row = [row]
+        if not row:
+            continue
+        first = row[0]
+        if not approximate and _compare("=", first, needle):
+            found = row
+            break
+        if approximate and _safe_num(first) is not None and _safe_num(needle) is not None:
+            if _safe_num(first) <= _safe_num(needle):
+                if best is None or _safe_num(first) >= _safe_num(best[0]):
+                    best = row
+    found = found or (best if approximate else None)
+    if found is None:
+        raise FormulaError("#Н/Д", "VLOOKUP: значение не найдено")
+    if col > len(found):
+        raise FormulaError("#ССЫЛКА", "VLOOKUP: столбец за пределами диапазона")
+    return found[col - 1]
+
+
+def fn_isblank(args):
+    return args[0] in (None, "")
+
+
+def fn_isnumber(args):
+    return _safe_num(args[0]) is not None and not isinstance(args[0], bool)
+
+
+def fn_istext(args):
+    return isinstance(args[0], str) and _safe_num(args[0]) is None
+
+
 FUNCS: dict[str, tuple[Callable, int, int]] = {
     "SUM": (fn_sum, 1, 255),
     "AVERAGE": (fn_average, 1, 255),
@@ -282,6 +549,35 @@ FUNCS: dict[str, tuple[Callable, int, int]] = {
     "AND": (fn_and, 1, 255),
     "OR": (fn_or, 1, 255),
     "NOT": (fn_not, 1, 1),
+    "ROUNDUP": (fn_roundup, 1, 2),
+    "ROUNDDOWN": (fn_rounddown, 1, 2),
+    "INT": (fn_int, 1, 1),
+    "MOD": (fn_mod, 2, 2),
+    "POWER": (fn_power, 2, 2),
+    "SQRT": (fn_sqrt, 1, 1),
+    "SIGN": (fn_sign, 1, 1),
+    "PRODUCT": (fn_product, 1, 255),
+    "CEILING": (fn_ceiling, 1, 2),
+    "FLOOR": (fn_floor, 1, 2),
+    "LEN": (fn_len, 1, 1),
+    "LEFT": (fn_left, 1, 2),
+    "RIGHT": (fn_right, 1, 2),
+    "MID": (fn_mid, 3, 3),
+    "TRIM": (fn_trim, 1, 1),
+    "UPPER": (fn_upper, 1, 1),
+    "LOWER": (fn_lower, 1, 1),
+    "CONCAT": (fn_concat, 1, 255),
+    "CONCATENATE": (fn_concat, 1, 255),
+    "SUBSTITUTE": (fn_substitute, 3, 4),
+    "FIND": (fn_find, 2, 3),
+    "VALUE": (fn_value, 1, 1),
+    "COUNTIF": (fn_countif, 2, 2),
+    "SUMIF": (fn_sumif, 2, 3),
+    "AVERAGEIF": (fn_averageif, 2, 3),
+    "VLOOKUP": (fn_vlookup, 3, 4),
+    "ISBLANK": (fn_isblank, 1, 1),
+    "ISNUMBER": (fn_isnumber, 1, 1),
+    "ISTEXT": (fn_istext, 1, 1),
 }
 
 
@@ -371,6 +667,12 @@ def evaluate(node, ctx: Ctx):
         return a ** b
     if kind == "call":
         name, args = node[1], node[2]
+        if name == "IFERROR":
+            try:
+                value = evaluate(args[0], ctx)
+            except FormulaError:
+                return evaluate(args[1], ctx)
+            return value if value is not None else evaluate(args[1], ctx)
         return FUNCS[name][0]([evaluate(a, ctx) for a in args])
     raise FormulaError("#СИНТАКСИС", f"неизвестный узел {kind}")
 
