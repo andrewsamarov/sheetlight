@@ -222,6 +222,23 @@ def selftest() -> int:
     if not wait_http(port):
         print(f"selftest: сервер не поднялся на порту {port}")
         return 1
+    # ждём не «первую картинку», а полный разбор: в предпросмотре шапка ещё строка
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        try:
+            st = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/progress",  # nosec B310
+                                                  timeout=5))
+        except Exception:  # noqa: BLE001
+            st = {}
+        if st.get("ready"):
+            break
+        if st.get("error"):
+            print(f"selftest: ошибка загрузки {st['error']}")
+            return 1
+        time.sleep(0.1)
+    else:
+        print("selftest: полная загрузка не завершилась за 30 секунд")
+        return 1
     base = f"http://127.0.0.1:{port}"
     if not base.startswith("http://127.0.0.1:"):      # только свой loopback
         return 1
