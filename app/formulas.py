@@ -34,8 +34,9 @@ TOKEN_RE = re.compile(r"""
 """, re.VERBOSE)
 
 
-def tokenize(text: str):
-    pos, out = 0, []
+def tokenize(text: str) -> list[tuple[str, str | None]]:
+    pos: int = 0
+    out: list[tuple[str, str | None]] = []
     text = text.strip()
     if text.startswith("="):
         text = text[1:]
@@ -641,6 +642,8 @@ def evaluate(node, ctx: Ctx):
                 c1, c2 = c2, c1
             return ctx.range(sheet, r1 - 1, c1, r2 - 1, c2)
         m = REF_RE.match(ref)
+        if m is None:
+            raise FormulaError("#ССЫЛКА", f"не разобрать ссылку {ref}")
         return ctx.get(sheet, int(m.group(2)) - 1, col_to_idx(m.group(1)))
     if kind == "neg":
         return -_num(evaluate(node[1], ctx))

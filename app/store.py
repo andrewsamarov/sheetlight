@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import time
+import zipfile
 from pathlib import Path
 
 import pyarrow as pa
@@ -22,6 +23,40 @@ DATA = Path(__file__).resolve().parent.parent / "data"
 CACHE = cache_dir()
 
 MISSING = object()
+
+ZIP_MAX_UNPACKED = 4 * 1024**3      # больше 4 ГБ после распаковки не открываем
+ZIP_MAX_RATIO = 200                 # и не принимаем сжатие сильнее 200:1
+ZIP_RATIO_MIN_PACKED = 1 << 20      # ratio проверяем только для файлов больше 1 МБ
+
+
+def zip_guard(path: Path) -> None:
+    """Крошечный файл, раздувающийся в гигабайты, ловим до разбора."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            total = sum(i.file_size for i in z.infolist())
+        packed = path.stat().st_size
+    except (zipfile.BadZipFile, OSError):
+        return
+    if total > ZIP_MAX_UNPACKED:
+        raise ValueError(f"файл распаковывается в {total / 2**30:.1f} ГБ — отказ")
+    if packed >= ZIP_RATIO_MIN_PACKED and total / packed > ZIP_MAX_RATIO:
+        raise ValueError(f"сжатие {total / packed:.0f}:1 — похоже на архивную бомбу")
+
+
+def csv_safe(value):
+    """CSV для Excel: значение, начинающееся с =, +, @ или -, не должно стать формулой."""
+    if not isinstance(value, str) or not value:
+        return value
+    first = value[0]
+    if first in "=+@\t\r":
+        return "'" + value
+    if first == "-":
+        try:
+            float(value.replace(" ", "").replace(",", "."))
+        except ValueError:
+            return "'" + value
+    return value
+
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RU_DATE_RE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
@@ -112,7 +147,8 @@ def _rescue_header(wb, sheet_name: str) -> tuple[pa.Table, int]:
         if nonempty > best_n:
             best_k, best_n = k, nonempty
     header = list(rows[best_k].values())
-    names, seen = [], {}
+    names: list[str] = []
+    seen: dict[str, int] = {}
     for i, v in enumerate(header):
         name = str(v).strip() if v not in (None, "") else f"col_{i+1}"
         if name in seen:
@@ -158,9 +194,9 @@ class Sheet:
         # сколько строк над данными (шапка и, если нашли позже, титульные строки)
         self.offset = max(1, int(offset))
         self.patches: dict[tuple[int, int], tuple[str, object]] = {}
-        self._fcache: dict[tuple[int, int], object] = {}
+        self._fcache: dict[tuple[str, int, int], object] = {}
         self._cols: dict[int, pa.Array] = {}
-        self._sums: dict[int, float] | None = None
+        self._sums: dict[int, float | None] | None = None
 
     # --- базовые свойства
     @property
@@ -206,7 +242,7 @@ class Sheet:
         if key in stack:
             return "#ЦИКЛ"
         try:
-            ast = formulas.parse_formula(p[1])
+            ast = formulas.parse_formula(str(p[1]))
             val = formulas.evaluate(ast, _Ctx(self.doc, self, stack + (key,)))
         except formulas.FormulaError as e:
             val = e.code
@@ -250,7 +286,7 @@ class Sheet:
     def sums(self) -> dict[int, float | None]:
         if self._sums is not None:
             return self._sums
-        out = {}
+        out: dict[int, float | None] = {}
         for c, k in enumerate(self.kinds):
             if k != "num":
                 continue
@@ -263,7 +299,7 @@ class Sheet:
         return out
 
     # --- правки
-    def set(self, r: int, c: int, raw_value) -> tuple:
+    def set(self, r: int, c: int, raw_value) -> object:
         if not (0 <= r < self.nrows and 0 <= c < self.ncols):
             raise IndexError("ячейка вне таблицы")
         old = self.patches.get((r, c), MISSING)
@@ -394,6 +430,8 @@ class Document:
     def _load_xlsx(self):
         import fastexcel
 
+        zip_guard(self.path)
+
         wb = fastexcel.read_excel(str(self.path))
         for name in wb.sheet_names:
             cache_parq = self._cache_key(name)
@@ -415,7 +453,8 @@ class Document:
                 table = _normalize_dates(table, kinds)
                 pq.write_table(table, cache_parq, compression="zstd")
                 meta_path.write_text(json.dumps({"kinds": kinds, "sheet": name, "offset": offset}))
-            names, seen = [], {}
+            names: list[str] = []
+            seen: dict[str, int] = {}
             for cname in table.column_names:
                 base = str(cname).strip() if cname is not None else ""
                 base = base or f"col_{len(names)+1}"
@@ -446,20 +485,21 @@ class Document:
             s = df[name]
             nonnull = s.dropna()
             converted = None
+            kind = "text"
             if len(nonnull):
                 as_num = nonnull.map(lambda v: parse_user_value(v))
                 nums = [v for v in as_num if isinstance(v, (int, float)) and not isinstance(v, bool)]
                 dates = [v for v in as_num if isinstance(v, str) and DATE_RE.match(v)]
                 if len(nums) / len(nonnull) > 0.95:
                     converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.float64())
-                    kinds = "num"
+                    kind = "num"
                 elif len(dates) / len(nonnull) > 0.95:
                     converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.string())
-                    kinds = "date"
+                    kind = "date"
             if converted is None:
                 converted = pa.array([None if v in (None, "") else str(v) for v in s], type=pa.string())
-                kinds = "text"
-            cols.append((str(name), converted, kinds))
+                kind = "text"
+            cols.append((str(name), converted, kind))
         table = pa.table({n: a for n, a, _ in cols})
         kinds = [k for _, _, k in cols]
         self.sheets.append(Sheet(self, self.path.stem, table, kinds))
@@ -616,7 +656,7 @@ class Document:
         for sh in self.sheets:
             if not sh.patches:
                 continue
-            sheet_changes = {}
+            sheet_changes: dict[tuple[int, int], object] = {}
             for (r, c), p in sh.patches.items():
                 if p[0] == "f":
                     sheet_changes[(r, c)] = ("formula", p[1], sh.value(r, c))
@@ -805,5 +845,5 @@ class Document:
             w = _csv.writer(f, delimiter=delimiter, lineterminator="\n")
             w.writerow(s.column_names)
             for r in range(s.nrows):
-                w.writerow(["" if (v := s.value(r, c)) is None else v for c in range(s.ncols)])
+                w.writerow(["" if (v := csv_safe(s.value(r, c))) is None else v for c in range(s.ncols)])
         return target

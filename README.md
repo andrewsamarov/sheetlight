@@ -110,6 +110,11 @@ rebinding. JSON bodies are capped at 64 MB, uploads at 512 MB, uploaded files ar
 written with 0600 permissions into a 0700 directory. Responses carry `nosniff` and a
 `Content-Security-Policy` that allows only same-origin scripts.
 
+CSV export neutralises cells that start with `=`, `+`, `@` or a non-numeric `-`, so a
+value from someone else's file cannot become a formula in your Excel. Opening a file
+first checks how much it unpacks: more than 4 GB or a compression ratio above 200:1 is
+refused as a zip bomb.
+
 There is no telemetry. The only outbound request is the optional Ask panel, which
 sends the column schema and your question to the API you configure. Data is never
 evaluated as code; the single subprocess is the optional `hermes` CLI for that panel.

@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 
 from . import query
 from .paths import state_dir
-from .store import Document
+from .store import Document, csv_safe
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "app" / "web"
@@ -34,7 +34,7 @@ class _Server(ThreadingHTTPServer):
 
         socketserver.TCPServer.server_bind(self)
         host, port = self.server_address[:2]
-        self.server_name = host
+        self.server_name = str(host)
         self.server_port = port
 
 
@@ -435,8 +435,9 @@ class Handler(BaseHTTPRequestHandler):
                     w = _csv.writer(buf, delimiter=delim, lineterminator="\n")
                     src = res["table"] if res.get("order") is None else res["table"].take(res["order"])
                     w.writerow(src.column_names)
-                    for r in src.to_pylist():
-                        w.writerow(["" if r[n] is None else r[n] for n in src.column_names])
+                    for row in src.to_pylist():
+                        cells = [row.get(n) if isinstance(row, dict) else None for n in src.column_names]
+                        w.writerow(["" if v is None else csv_safe(v) for v in cells])
                     data = ("\ufeff" + buf.getvalue()).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")

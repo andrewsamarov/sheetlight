@@ -70,7 +70,7 @@ def _event_paths(event):
     """Пути файлов из Apple Event 'odoc'."""
     from urllib.parse import unquote
 
-    out = []
+    out: list[str] = []
     try:
         desc = event.paramDescriptorForKeyword_(0x2D2D2D2D)  # '----'
     except Exception:
@@ -254,9 +254,12 @@ def selftest() -> int:
 def utf8_streams() -> None:
     """Консоль Windows по умолчанию cp1252: русский текст в print падает."""
     for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError, OSError):
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
             pass
 
 

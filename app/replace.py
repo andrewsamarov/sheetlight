@@ -21,7 +21,7 @@ import pyarrow.compute as pc
 from .store import Document
 
 
-def as_number(text: str) -> float | None:
+def as_number(text: object) -> float | None:
     cleaned = str(text).strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
     if not cleaned:
         return None

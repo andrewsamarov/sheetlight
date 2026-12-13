@@ -256,3 +256,50 @@ def test_saved_formula_points_to_the_same_cells(sample_xlsx, tmp_path):
     ws = openpyxl.load_workbook(out).active
     assert ws["C2"].value == "=SUM(C3:C4)"
     assert value == pytest.approx(ws["C3"].value + ws["C4"].value)
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("=SUM(A1)", "'=SUM(A1)"),
+    ("+7", "'+7"),
+    ("@cmd", "'@cmd"),
+    ("-abc", "'-abc"),
+    ("-5", "-5"),
+    ("-5,5", "-5,5"),
+    ("обычный текст", "обычный текст"),
+    ("", ""),
+])
+def test_csv_safe(value, expected):
+    from app.store import csv_safe
+
+    assert csv_safe(value) == expected
+
+
+def test_export_csv_neutralises_formulas(sample_xlsx, tmp_path):
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    # текст, который Excel принял бы за формулу: значение, а не формула приложения
+    sheet.patches[(0, 0)] = ("v", '=HYPERLINK("http://x")')
+    out = tmp_path / "safe.csv"
+    doc.export_csv(out)
+    text = out.read_text(encoding="utf-8-sig")
+    assert "'=HYPERLINK" in text
+
+
+def test_zip_bomb_is_refused(tmp_path, monkeypatch):
+    import zipfile
+
+    from app import store
+
+    bomb = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/worksheets/sheet1.xml", b"0" * (4 * 1024 * 1024))
+    monkeypatch.setattr(store, "ZIP_MAX_RATIO", 10)
+    monkeypatch.setattr(store, "ZIP_RATIO_MIN_PACKED", 1024)
+    with pytest.raises(ValueError, match="бомбу|ГБ"):
+        Document.open(bomb)
+
+
+def test_normal_file_passes_zip_guard(sample_xlsx):
+    from app.store import zip_guard
+
+    zip_guard(sample_xlsx)          # не должно бросить

@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = ["pywebview>=5.0"]
-dev = ["pytest>=7", "ruff>=0.5", "pyinstaller>=6.10"]
+dev = ["pytest>=7", "ruff>=0.5", "mypy>=1.10", "pyinstaller>=6.10"]
 
 [project.scripts]
 sheetlight = "app.launch:main"
@@ -36,6 +36,13 @@ app = ["web/*"]
 testpaths = ["tests"]
 addopts = "-q"
 markers = ["slow: большие синтетические файлы (1 млн строк)"]
+
+[tool.mypy]
+python_version = "3.10"
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_redundant_casts = true
+warn_unused_ignores = false
 
 [tool.ruff]
 line-length = 110

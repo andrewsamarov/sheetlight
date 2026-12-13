@@ -181,7 +181,10 @@ def _apply_formats(row_xml: bytes, formats: dict[int, str], xf_for) -> bytes:
 
     def once(m: re.Match) -> bytes:
         tag = m.group(0)
-        col = col_index(COL_OF_TAG.match(tag).group(1).decode("ascii"))
+        tag_match = COL_OF_TAG.match(tag)
+        if tag_match is None:
+            return tag
+        col = col_index(tag_match.group(1).decode("ascii"))
         fmt = formats.get(col)
         if not fmt:
             return tag
@@ -306,8 +309,11 @@ def _patch_row(row_xml: bytes, changes: dict[int, object], kinds: dict[int, str]
     )
     root = etree.fromstring(wrapper)
     row = root[0]
-    cells = {col_index(CELL_RE.match(c.get("r")).group(1)): c
-             for c in row if c.get("r") and CELL_RE.match(c.get("r"))}
+    cells = {}
+    for c in row:
+        m = CELL_RE.match(c.get("r") or "")
+        if m is not None:
+            cells[col_index(m.group(1))] = c
     row_number = row.get("r")
 
     for idx, value in changes.items():
@@ -453,7 +459,7 @@ def _copy_with_patches(src_path: Path, tmp: Path,
                     # через zin отдаёт чужую часть архива. По имени zipfile берёт
                     # compresslevel из ZipFile (иначе — уровень по умолчанию, 6).
                     with zout.open(info.filename, "w") as raw:
-                        out = io.BufferedWriter(raw, 1 << 20)
+                        out = io.BufferedWriter(raw, 1 << 20)  # type: ignore[arg-type]  # ZipExtFile — поток байт
                         _rewrite_sheet(zin, data_name, out,
                                        dict(changes_by_sheet.get(target_sheet) or {}),
                                        kinds_by_sheet.get(target_sheet, {}), date_styles,

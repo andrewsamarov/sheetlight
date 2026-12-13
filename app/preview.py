@@ -94,6 +94,9 @@ def _parse_row(row_xml: bytes, shared: list[str] | None) -> dict[int, object]:
 
 def read_first_rows(path: str | Path, max_rows: int = 300) -> tuple[str, list[dict[int, object]]]:
     """Возвращает (имя листа, строки) для первого листа книги. max_rows — с заголовком."""
+    from .store import zip_guard
+
+    zip_guard(Path(path))
     with zipfile.ZipFile(path) as z:
         sheet_map = xp._read_sheet_map(z)
         if not sheet_map:

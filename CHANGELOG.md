@@ -26,6 +26,16 @@
 - Requests with a non-loopback `Host` are rejected, which closes DNS rebinding.
 - JSON bodies capped at 64 MB; uploads written with 0600 permissions into a 0700
   directory; `nosniff` and a same-origin Content Security Policy on responses.
+- CSV export neutralises values starting with `=`, `+`, `@` or a non-numeric `-`, so
+  data from untrusted files cannot turn into formulas in Excel.
+- Files that unpack past 4 GB or compress more than 200:1 are refused before parsing.
+
+### Tooling
+
+- `constraints.txt` pins the exact versions the release was built and tested with;
+  CI installs against it.
+- mypy runs in CI over `app/` and passes with `check_untyped_defs`.
+- CI checks `app/web/app.js` with `node --check`.
 - Bandit, gitleaks and pip-audit are clean.
 
 ## 0.1.0 — 2026-12-11
