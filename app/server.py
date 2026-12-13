@@ -41,6 +41,21 @@ def make_server(port: int) -> _Server:
     return _Server(("127.0.0.1", port), Handler)
 
 
+MAX_UPLOAD = 512 * 1024 * 1024     # больше не читаем в память одним куском
+ALLOWED_UPLOAD = (".xlsx", ".xlsm", ".xls", ".csv")
+
+
+def safe_upload_name(raw: str) -> str:
+    """Имя файла из запроса: без каталогов, без ведущих точек, только таблицы."""
+    name = Path(str(raw or "")).name
+    name = re.sub(r"[^\w.\-() ]+", "_", name).lstrip(".")[-120:].strip()
+    if not name:
+        name = "upload.xlsx"
+    if not name.lower().endswith(ALLOWED_UPLOAD):
+        name += ".xlsx"
+    return name
+
+
 LOCK = threading.RLock()
 STATE: dict = {"doc": None, "cache": query.QueryCache(10), "loading": False, "error": None, "gen": 0}
 
@@ -402,10 +417,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/api/open-upload":
-            name = parse_qs(u.query).get("name", ["upload.xlsx"])[0]
-            name = re.sub(r"[^\w.\-() ]+", "_", name)[-120:]
+            name = safe_upload_name(parse_qs(u.query).get("name", ["upload.xlsx"])[0])
             n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > MAX_UPLOAD:
+                return self._json({"error": f"размер файла должен быть от 1 байта до {MAX_UPLOAD // 2**20} МБ"}, 413)
             data = self.rfile.read(n)
+            if len(data) != n:
+                return self._json({"error": "файл получен не полностью"}, 400)
             up = Path(tempfile.gettempdir()) / "wbtable-uploads"
             up.mkdir(parents=True, exist_ok=True)
             dest = up / name

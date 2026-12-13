@@ -23,6 +23,10 @@ def state_dir() -> Path:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
     path = base / "sheetlight"
     path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.chmod(0o700)          # состояние только для владельца
+    except OSError:
+        pass
     return path
 
 

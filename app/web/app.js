@@ -564,7 +564,8 @@ function renderFilterList() {
       const hi = cur && cur.op === "between" ? cur.v[1] : "";
       const rg = document.createElement("div");
       rg.className = "rangebox";
-      rg.innerHTML = `<input id="rgLo" placeholder="от" value="${lo ?? ""}"><input id="rgHi" placeholder="до" value="${hi ?? ""}">`;
+      const attr = (v) => escapeHtml(String(v ?? "")).replace(/"/g, "&quot;");
+      rg.innerHTML = `<input id="rgLo" placeholder="от" value="${attr(lo)}"><input id="rgHi" placeholder="до" value="${attr(hi)}">`;
       box.appendChild(rg);
       $("#fpInfo").textContent = "числовой диапазон";
       return;
@@ -1297,5 +1298,5 @@ $("#sheet").addEventListener("dblclick", (e) => {
 });
 
 boot().catch((e) => {
-  document.body.innerHTML = `<div style="padding:24px;font:14px -apple-system">Не удалось запустить: ${e.message}</div>`;
+  document.body.innerHTML = `<div style="padding:24px;font:14px -apple-system">Не удалось запустить: ${escapeHtml(String(e.message || e))}</div>`;
 });
