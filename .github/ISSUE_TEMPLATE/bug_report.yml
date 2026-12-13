@@ -1,0 +1,56 @@
+name: Bug report
+description: Something broke, hung, or showed a wrong number
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The most useful thing you can give is a small file that
+        reproduces the problem. If your data is private, describe the shape instead:
+        sheet count, rows, columns, which cells you touched.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a 120k x 40 file
+        2. Filter column "Бренд" by value
+        3. Press ⌘S
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Sheetlight version
+      description: Output of `Sheetlight --version` or the release tag you installed.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Windows 10
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: size
+    attributes:
+      label: File size
+      description: Rows, columns and megabytes, if the problem depends on the file.
+  - type: textarea
+    id: extras
+    attributes:
+      label: Anything else
+      description: Screenshots, error text, whether it happens after reopening the file.

@@ -1,5 +1,10 @@
 # Sheetlight
 
+[![CI](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#install)
+
 Sheetlight opens big xlsx and csv files, lets you filter and edit them, and saves the
 result without touching the formatting. It runs on your machine, talks to 127.0.0.1
 only, and has no accounts, no ads and no telemetry.
@@ -154,3 +159,6 @@ and `python scripts/soak.py --file file.xlsx --ops 200`.
 ## License
 
 Apache-2.0. Third-party licenses are listed in `NOTICE`.
+
+How to build, test and send a patch: [CONTRIBUTING.md](CONTRIBUTING.md). Security
+reports: [SECURITY.md](SECURITY.md).

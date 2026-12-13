@@ -1,5 +1,10 @@
 # Sheetlight
 
+[![CI](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#install)
+
 Sheetlight открывает большие xlsx и csv, даёт фильтровать и править их и сохраняет
 результат, не ломая оформление. Работает локально: только 127.0.0.1, без аккаунтов,
 рекламы и телеметрии.
@@ -152,3 +157,6 @@ python -m PyInstaller packaging/sheetlight.spec --noconfirm
 ## Лицензия
 
 Apache-2.0, тексты зависимостей в `NOTICE`.
+
+Как собирать, тестировать и присылать правки — [CONTRIBUTING.md](CONTRIBUTING.md).
+Сообщения об уязвимостях — [SECURITY.md](SECURITY.md).

@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest something the editor should do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep in mind what the tool is for: opening large spreadsheets fast and saving
+        them without damage. Features that make it slower or turn it into a BI tool
+        are unlikely to land.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you have
+      description: Describe the situation, not the solution. "I need to split 140k rows into sheets by brand" beats "add a split button".
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How you solve it now
+      description: Excel, pandas, a script, by hand.
+  - type: textarea
+    id: idea
+    attributes:
+      label: How you would like it to work
