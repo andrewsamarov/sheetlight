@@ -54,3 +54,25 @@ def test_no_dangerous_calls_in_app(pattern):
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="replace")
         assert not re.search(pattern, text), f"{pattern} найден в {path.name}"
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("127.0.0.1:8767", True),
+    ("localhost:8767", True),
+    ("127.0.0.1", True),
+    ("[::1]:8767", True),
+    ("evil.example:8767", False),
+    ("127.0.0.1.evil.example:8767", False),
+    ("", False),
+    (None, False),
+])
+def test_host_allowed(header, expected):
+    assert server.host_allowed(header) is expected
+
+
+def test_version_is_not_a_placeholder():
+    from app.launch import app_version
+
+    v = app_version()
+    assert v != "0.0.0-dev"
+    assert v.count(".") == 2

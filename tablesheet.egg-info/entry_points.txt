@@ -1,2 +1,0 @@
-[console_scripts]
-tablesheet = app.launch:main

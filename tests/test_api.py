@@ -173,3 +173,17 @@ def test_second_page_stays_sorted(api):
     rest = get_json(api, "/api/rows", sheet="Данные", offset=2, limit=2, sort="Цена", dir="asc")
     chain = [r[2] for r in first["rows"] + rest["rows"] if r[2] is not None]
     assert chain == sorted(chain)
+
+
+def test_foreign_host_is_rejected(api):
+    """DNS rebinding: страница с чужого домена не должна достучаться до таблицы."""
+    import http.client
+
+    host, port = api.replace("http://", "").split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    conn.putrequest("GET", "/api/meta", skip_host=True)
+    conn.putheader("Host", "evil.example:8767")
+    conn.endheaders()
+    resp = conn.getresponse()
+    assert resp.status == 403
+    assert "Host" in json.loads(resp.read())["error"]

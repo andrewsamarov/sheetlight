@@ -171,12 +171,19 @@ def pick_file() -> Path | None:
 
 
 def app_version() -> str:
-    try:
-        from importlib.metadata import version
+    """Версия из метаданных пакета, иначе из app.__version__ (так работает в бандле)."""
+    from importlib.metadata import PackageNotFoundError, version
 
-        return version("wbtable")
-    except Exception:  # noqa: BLE001
-        return "0.0.0-dev"
+    for dist in ("sheetlight", "tablesheet"):
+        try:
+            return version(dist)
+        except PackageNotFoundError:
+            continue
+        except Exception:  # noqa: BLE001
+            break
+    from . import __version__
+
+    return __version__
 
 
 def selftest() -> int:
@@ -215,10 +222,13 @@ def selftest() -> int:
     if not wait_http(port):
         print(f"selftest: сервер не поднялся на порту {port}")
         return 1
-    meta = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=15))
+    base = f"http://127.0.0.1:{port}"
+    if not base.startswith("http://127.0.0.1:"):      # только свой loopback
+        return 1
+    meta = json.load(urllib.request.urlopen(base + "/api/meta", timeout=15))  # nosec B310 — свой loopback
     sheet = urllib.parse.quote(meta["sheets"][0]["name"])
     rows = json.load(urllib.request.urlopen(
-        f"http://127.0.0.1:{port}/api/rows?sheet={sheet}&offset=0&limit=5", timeout=15))
+        f"{base}/api/rows?sheet={sheet}&offset=0&limit=5", timeout=15))  # nosec B310
     ok = meta["sheets"][0]["rows"] == 5 and len(rows["rows"]) == 5
     print(f"selftest: {'ok' if ok else 'FAIL'} {meta['name']} строк={meta['sheets'][0]['rows']}")
     return 0 if ok else 1

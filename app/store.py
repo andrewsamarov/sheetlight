@@ -379,7 +379,8 @@ class Document:
 
     def _cache_key(self, sheet_name: str, suffix="parquet") -> Path:
         st = self.path.stat()
-        h = hashlib.sha1(f"v3|{self.path}|{st.st_size}|{st.st_mtime_ns}|{sheet_name}".encode()).hexdigest()[:16]
+        h = hashlib.sha1(f"v3|{self.path}|{st.st_size}|{st.st_mtime_ns}|{sheet_name}".encode(),
+                         usedforsecurity=False).hexdigest()[:16]
         stem = re.sub(r"[^A-Za-z0-9_-]+", "_", self.path.stem)[:32]
         return CACHE / f"{stem}_{h}.{suffix}"
 

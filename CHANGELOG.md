@@ -1,0 +1,35 @@
+# Changelog
+
+## 0.1.1 — 2026-12-13
+
+### Added
+
+- Formula engine with 42 functions: math (ROUNDUP, ROUNDDOWN, INT, MOD, POWER, SQRT,
+  SIGN, PRODUCT, CEILING, FLOOR), text (LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER,
+  CONCAT, SUBSTITUTE, FIND, VALUE), conditional aggregates (COUNTIF, SUMIF, AVERAGEIF
+  with `>`/`<`/`<>` and `*`/`?` criteria), VLOOKUP, IFERROR, ISBLANK, ISNUMBER, ISTEXT.
+- DMG installer for macOS and Inno Setup installer for Windows, published to the
+  release by CI on every tag.
+
+### Fixed
+
+- Formula references now use Excel coordinates. The first data row is row 2, so a
+  formula saved from the app computes the same range when reopened in Excel.
+- Rows shifted by rescued header rows are written back to the right place.
+- Windows build hung forever on a Unicode encode error in the console; the self test
+  now ends with `os._exit` and CI kills it after three minutes.
+- `--version` reported `0.0.0-dev` because it asked for a distribution that no longer
+  exists.
+
+### Security
+
+- Requests with a non-loopback `Host` are rejected, which closes DNS rebinding.
+- JSON bodies capped at 64 MB; uploads written with 0600 permissions into a 0700
+  directory; `nosniff` and a same-origin Content Security Policy on responses.
+- Bandit, gitleaks and pip-audit are clean.
+
+## 0.1.0 — 2026-12-11
+
+First cut: preview-first opening of large xlsx/csv files, Arrow-backed filters and
+sorting, in-place patching that keeps formatting, undo, find and replace, optional
+Ask panel.

@@ -19,6 +19,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from . import query
+from .paths import state_dir
 from .store import Document
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,8 +42,26 @@ def make_server(port: int) -> _Server:
     return _Server(("127.0.0.1", port), Handler)
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+MAX_JSON_BODY = 64 * 1024 * 1024      # правки приходят JSON-ом, но не безграничным
 MAX_UPLOAD = 512 * 1024 * 1024     # больше не читаем в память одним куском
 ALLOWED_UPLOAD = (".xlsx", ".xlsm", ".xls", ".csv")
+
+
+def host_allowed(header: str | None) -> bool:
+    """Только свои адреса.
+
+    Без этой проверки страница с чужого домена, который резолвится в 127.0.0.1
+    (DNS rebinding), получает полный доступ к открытой таблице: чтение, правки,
+    сохранение в любой путь. Host приходит от браузера и подделать его из JS нельзя.
+    """
+    if not header:
+        return False
+    host = header.strip()
+    if host.startswith("["):                    # [::1]:8767
+        return host.split("]")[0].lstrip("[").lower() == "::1"
+    host = host.rsplit(":", 1)[0] if ":" in host else host
+    return host.lower() in LOCAL_HOSTS
 
 
 def safe_upload_name(raw: str) -> str:
@@ -303,6 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -315,6 +335,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; img-src 'self' data:; "
+                             "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+                             "connect-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -322,10 +348,20 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if not n:
             return {}
+        if n > MAX_JSON_BODY:
+            raise ValueError(f"тело запроса больше {MAX_JSON_BODY // 2**20} МБ")
         return json.loads(self.rfile.read(n) or b"{}")
+
+    def _reject_foreign_host(self) -> bool:
+        if host_allowed(self.headers.get("Host")):
+            return False
+        self._json({"error": "чужой Host — запрос отклонён"}, 403)
+        return True
 
     # --- GET
     def do_GET(self):
+        if self._reject_foreign_host():
+            return
         u = urlparse(self.path)
         qs = parse_qs(u.query)
         try:
@@ -415,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- POST
     def do_POST(self):
+        if self._reject_foreign_host():
+            return
         u = urlparse(self.path)
         if u.path == "/api/open-upload":
             name = safe_upload_name(parse_qs(u.query).get("name", ["upload.xlsx"])[0])
@@ -426,8 +464,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "файл получен не полностью"}, 400)
             up = Path(tempfile.gettempdir()) / "wbtable-uploads"
             up.mkdir(parents=True, exist_ok=True)
+            try:
+                up.chmod(0o700)
+            except OSError:
+                pass
             dest = up / name
             dest.write_bytes(data)
+            try:
+                dest.chmod(0o600)
+            except OSError:
+                pass
             try:
                 return self._json(open_document(str(dest)))
             except Exception as e:  # noqa: BLE001
@@ -498,8 +544,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/open":
                 meta = open_document(body["path"])
                 try:
-                    flag = Path.home() / "Library" / "Application Support" / "wbtable" / "reload"
-                    flag.parent.mkdir(parents=True, exist_ok=True)
+                    flag = state_dir() / "reload"
                     flag.write_text(str(time.time()))
                 except OSError:
                     pass

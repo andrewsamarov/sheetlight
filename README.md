@@ -102,6 +102,18 @@ Inside the window: ⌘O opens a file, ⌘S saves, ⇧⌘S saves a copy, ⌘H ope
 replace, ⌘K opens the Ask panel, ⌘/ lists the shortcuts. On Windows the same keys use
 Ctrl.
 
+## Security
+
+The server listens on 127.0.0.1 only and answers requests whose `Host` is a loopback
+name, so a page on another site cannot reach the open spreadsheet through DNS
+rebinding. JSON bodies are capped at 64 MB, uploads at 512 MB, uploaded files are
+written with 0600 permissions into a 0700 directory. Responses carry `nosniff` and a
+`Content-Security-Policy` that allows only same-origin scripts.
+
+There is no telemetry. The only outbound request is the optional Ask panel, which
+sends the column schema and your question to the API you configure. Data is never
+evaluated as code; the single subprocess is the optional `hermes` CLI for that panel.
+
 ## What it does not do
 
 Inserting or deleting rows and columns makes the app rewrite the whole sheet on save,
