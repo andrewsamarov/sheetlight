@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#install)
 
 Sheetlight opens big xlsx and csv files, lets you filter and edit them, and saves the
@@ -86,9 +86,12 @@ so the first launch needs a detour:
 
 From source, if you prefer:
 
+Python 3.12 is required: the pinned dependencies (numpy 2.5, pandas 3.1) do not build
+on older interpreters.
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[desktop]"
+pip install -e ".[desktop]" -c constraints.txt
 ```
 
 Drop `[desktop]` if you only want the local server and a browser tab.

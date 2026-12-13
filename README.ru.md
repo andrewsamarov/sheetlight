@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewsamarov/sheetlight/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#install)
 
 Sheetlight открывает большие xlsx и csv, даёт фильтровать и править их и сохраняет
@@ -85,9 +85,12 @@ COUNTIF и SUMIF понимают числа, текст, `>`/`<`/`<>` и шаб
 
 Из исходников, если так удобнее:
 
+Нужен Python 3.12: закреплённые зависимости (numpy 2.5, pandas 3.1) на более старых
+интерпретаторах не собираются.
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[desktop]"
+pip install -e ".[desktop]" -c constraints.txt
 ```
 
 Без `[desktop]` поднимется только локальный сервер, открывать в браузере.

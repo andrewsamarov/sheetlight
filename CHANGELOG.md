@@ -36,6 +36,7 @@
   CI installs against it.
 - mypy runs in CI over `app/` and passes with `check_untyped_defs`.
 - CI checks `app/web/app.js` with `node --check`.
+- Python 3.12 is now the supported version; the CI matrix and metadata say so.
 - Bandit, gitleaks and pip-audit are clean.
 
 ## 0.1.0 — 2026-12-11
