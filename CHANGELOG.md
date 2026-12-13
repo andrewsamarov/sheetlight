@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- macOS no longer asks for access to Desktop, Documents or Downloads on launch: the app
+  stops reopening a file from those folders by itself and no longer shows a file dialog
+  at startup. It asks for a folder only when you open a file from it.
+
+### Added
+
+- Right-click a column header or a row number to insert or delete rows and columns.
+
 ## 0.1.1 — 2026-12-13
 
 ### Added

@@ -265,6 +265,17 @@ function renderHead() {
     if (S.sel.c === i) h.classList.add("chl");
     h.style.width = wcol(i) + "px";
     h.title = c.name;
+    h.oncontextmenu = (e) => {
+      e.preventDefault();
+      S.sel = { r: S.sel.r, c: i };
+      S.anchor = null;
+      renderHead();
+      showCtx(e.clientX, e.clientY, [
+        { label: "Вставить столбец слева", run: () => structuralOp("insert-col") },
+        { label: "Вставить столбец справа", run: () => structuralOp("insert-col-right") },
+        { label: "Удалить столбец", run: () => structuralOp("delete-col") },
+      ]);
+    };
     const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = c.name;
     h.appendChild(nm);
     const active = sortIdx >= 0 ? S.sorts[sortIdx] : (S.sort.col === c.name ? S.sort : null);
@@ -324,6 +335,16 @@ function render() {
     const rn = document.createElement("div");
     rn.className = "rn" + (r >= r1 && r <= r2 ? " hl" : "");
     rn.textContent = r + S.row0;
+    rn.oncontextmenu = (e) => {
+      e.preventDefault();
+      S.sel = { r, c: S.sel.c };
+      S.anchor = null;
+      showCtx(e.clientX, e.clientY, [
+        { label: "Вставить строку выше", run: () => structuralOp("insert-row") },
+        { label: "Вставить строку ниже", run: () => structuralOp("insert-row-below") },
+        { label: "Удалить строку", run: () => structuralOp("delete-rows") },
+      ]);
+    };
     row.appendChild(rn);
     if (data) {
       visCols().forEach((ci) => {
@@ -852,6 +873,29 @@ function askConfirm(text, yes = "Продолжить") {
   });
 }
 
+/* ------------------------------------------------- контекстное меню */
+function hideCtx() {
+  const el = $("#ctx");
+  if (el) el.classList.remove("show");
+}
+
+function showCtx(x, y, items) {
+  const el = $("#ctx");
+  el.innerHTML = "";
+  items.forEach((it) => {
+    const b = document.createElement("button");
+    b.textContent = it.label;
+    b.onclick = (ev) => { ev.stopPropagation(); hideCtx(); it.run(); };
+    el.appendChild(b);
+  });
+  el.classList.add("show");
+  el.style.left = Math.min(x, window.innerWidth - 240) + "px";
+  el.style.top = Math.min(y, window.innerHeight - 20 - items.length * 32) + "px";
+}
+
+document.addEventListener("click", hideCtx);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
+
 const STRUCT_WARN = "Структурное изменение перезаписывает лист целиком при сохранении: " +
   "оформление, объединённые ячейки и диаграммы могут не сохраниться. Продолжить?";
 
@@ -864,6 +908,8 @@ async function structuralOp(kind) {
     "insert-row": { url: "/api/insert-rows", body: { at: r1, count: 1 }, msg: "Строка вставлена" },
     "delete-rows": { url: "/api/delete-rows", body: { at: r1, count: r2 - r1 + 1 }, msg: `Удалено строк: ${r2 - r1 + 1}` },
     "insert-col": { url: "/api/insert-cols", body: { at: c1, count: 1 }, msg: "Столбец вставлен" },
+    "insert-row-below": { url: "/api/insert-rows", body: { at: r2 + 1, count: 1 }, msg: "Строка вставлена" },
+    "insert-col-right": { url: "/api/insert-cols", body: { at: c2 + 1, count: 1 }, msg: "Столбец вставлен" },
     "delete-col": { url: "/api/delete-cols", body: { at: c1, count: c2 - c1 + 1 }, msg: `Удалено столбцов: ${c2 - c1 + 1}` },
   }[kind];
   if (!plan) return;

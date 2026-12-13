@@ -35,6 +35,12 @@ body.drawer-open{grid-template-columns:1fr var(--drawer-w,380px)}
 .menu{position:absolute;right:0;top:34px;min-width:230px;background:#fff;border:1px solid #dfe1e6;border-radius:10px;
   box-shadow:0 12px 30px rgba(20,30,60,.18);padding:6px;z-index:80;display:none}
 .menu.show{display:block}
+.ctx{position:fixed;z-index:80;min-width:215px;background:#fff;border:1px solid #dfe1e6;border-radius:10px;
+  box-shadow:0 12px 32px rgba(16,24,40,.18);padding:5px;display:none}
+.ctx.show{display:block}
+.ctx button{display:block;width:100%;border:0;background:transparent;padding:7px 10px;border-radius:6px;
+  font:inherit;text-align:left;cursor:pointer;color:var(--txt)}
+.ctx button:hover{background:var(--line-soft)}
 .menu button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;padding:7px 10px;border-radius:6px;font:inherit;text-align:left;cursor:pointer;color:var(--txt)}
 .menu button:hover{background:#f1f3f4}
 .menu .hint{margin-left:auto;color:var(--faint);font-size:11px}

@@ -255,12 +255,6 @@ def hermes_bin() -> str | None:
             if c.exists():
                 found = str(c)
                 break
-    if not found:
-        for pattern in ("*/hermes*/bin/hermes", "*/.hermes/bin/hermes", "*/*/hermes"):
-            hits = sorted(Path.home().glob(pattern))
-            if hits:
-                found = str(hits[0])
-                break
     if found:
         STATE["hermes_bin"] = found
     return found

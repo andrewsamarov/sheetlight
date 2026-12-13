@@ -76,3 +76,12 @@ def test_version_is_not_a_placeholder():
     v = app_version()
     assert v != "0.0.0-dev"
     assert v.count(".") == 2
+
+
+def test_protected_dir_flags_macos_folders():
+    from app.launch import protected_dir
+
+    home = Path.home()
+    assert protected_dir(home / "Desktop" / "отчёт.xlsx")
+    assert protected_dir(home / "Documents" / "план.xlsx")
+    assert not protected_dir(home / "projects" / "файл.xlsx")

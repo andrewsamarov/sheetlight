@@ -127,6 +127,12 @@ There is no telemetry. The only outbound request is the optional Ask panel, whic
 sends the column schema and your question to the API you configure. Data is never
 evaluated as code; the single subprocess is the optional `hermes` CLI for that panel.
 
+## macOS permissions
+
+The first time you open a file inside Desktop, Documents or Downloads, macOS asks for
+access to that folder. Allow it once: without that the app cannot read the file. It
+never touches those folders on its own, so no dialog appears at launch.
+
 ## What it does not do
 
 Inserting or deleting rows and columns makes the app rewrite the whole sheet on save,

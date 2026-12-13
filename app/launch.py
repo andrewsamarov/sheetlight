@@ -153,21 +153,20 @@ def open_file_now(path):
             pass
 
 
-def pick_file() -> Path | None:
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
+PROTECTED = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents")
 
-        root = tk.Tk()
-        root.withdraw()
-        name = filedialog.askopenfilename(
-            title="Открыть таблицу",
-            filetypes=[("Таблицы", "*.xlsx *.xlsm *.xls *.csv"), ("Все файлы", "*.*")],
-        )
-        root.destroy()
-        return Path(name) if name else None
-    except Exception:
-        return None
+
+def protected_dir(path: Path) -> bool:
+    """Папки, к которым macOS не пускает без запроса разрешения."""
+    try:
+        text = str(Path(path).expanduser().resolve())
+    except OSError:
+        return False
+    home = str(Path.home())
+    for sub in PROTECTED:
+        if text.startswith(home + "/" + sub):
+            return True
+    return text.startswith("/Volumes/")
 
 
 def app_version() -> str:
@@ -288,10 +287,10 @@ def main():
 
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     path = Path(args[0]).expanduser().resolve() if args else last_path()
-    if path is not None and not path.exists():
+    # Файл из «Рабочего стола», «Документов» или «Загрузок» сами не открываем:
+    # иначе macOS на каждом запуске спрашивает доступ к этим папкам.
+    if path is not None and (not path.exists() or (sys.platform == "darwin" and protected_dir(path))):
         path = None
-    if path is None and sys.platform == "darwin":
-        path = pick_file()          # на остальных ОС сразу пустая таблица
     if path is not None:
         remember(path)
 

@@ -12,6 +12,9 @@ from pathlib import Path
 ROOT = Path(SPECPATH).resolve().parent          # noqa: F821 — SPECPATH даёт PyInstaller
 NAME = "Sheetlight"
 
+sys.path.insert(0, str(ROOT))
+from app import __version__ as VERSION  # noqa: E402
+
 hidden = ["app.paths"]
 if sys.platform == "darwin":
     hidden += ["webview.platforms.cocoa"]
@@ -59,8 +62,12 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": NAME,
             "CFBundleDisplayName": NAME,
-            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleShortVersionString": VERSION,
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,
+            "NSDesktopFolderUsageDescription": "Sheetlight открывает таблицы, которые вы выбрали, где бы они ни лежали.",
+            "NSDocumentsFolderUsageDescription": "Sheetlight открывает таблицы из папки «Документы» по вашему выбору.",
+            "NSDownloadsFolderUsageDescription": "Sheetlight открывает таблицы из папки «Загрузки» по вашему выбору.",
+            "NSRemovableVolumesUsageDescription": "Sheetlight открывает таблицы с внешних дисков по вашему выбору.",
         },
     )
