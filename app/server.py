@@ -556,7 +556,10 @@ def serve(path: str | None = None, port: int = 8767, open_browser: bool = False)
         meta = STATE["doc"].meta()
     srv = make_server(port)
     url = f"http://127.0.0.1:{port}/"
-    print(f"serving {url}  ({meta['name']}, {meta['sheets'][0]['rows']} строк)")
+    try:
+        print(f"serving {url}  ({meta['name']}, {meta['sheets'][0]['rows']} строк)")
+    except UnicodeEncodeError:      # консоль без UTF-8
+        print(f"serving {url}")
     if open_browser:
         import webbrowser
         webbrowser.open(url)

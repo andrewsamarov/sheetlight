@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 import threading
@@ -205,7 +206,10 @@ def selftest() -> int:
         except Exception:  # noqa: BLE001
             import traceback
 
-            traceback.print_exc()
+            try:
+                traceback.print_exc()
+            except UnicodeEncodeError:
+                pass
 
     threading.Thread(target=_serve, daemon=True).start()
     if not wait_http(port):
@@ -220,14 +224,32 @@ def selftest() -> int:
     return 0 if ok else 1
 
 
+def utf8_streams() -> None:
+    """Консоль Windows по умолчанию cp1252: русский текст в print падает."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main():
     global WINDOW, URL
+
+    utf8_streams()
 
     if "--version" in sys.argv:
         print(app_version())
         return
     if "--selftest" in sys.argv:
-        raise SystemExit(selftest())
+        code = selftest()
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (AttributeError, ValueError, OSError):
+                pass
+        # os._exit, а не SystemExit: фоновые потоки не должны держать процесс
+        os._exit(code)
 
     # Apple Events ставим максимально рано: иначе двойной клик по файлу
     # приходит до готовности приложения и теряется. На других ОС не нужно.

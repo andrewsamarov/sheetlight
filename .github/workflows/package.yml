@@ -47,12 +47,17 @@ jobs:
       - name: Selftest and installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
         run: |
-          $p = Start-Process -FilePath "dist\Sheetlight\Sheetlight.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
+          $p = Start-Process -FilePath "dist\Sheetlight\Sheetlight.exe" -ArgumentList "--selftest" -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "selftest timeout" }
+          $p.Refresh()
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "packaging\sheetlight.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
 
       - uses: actions/upload-artifact@v4
         with:
