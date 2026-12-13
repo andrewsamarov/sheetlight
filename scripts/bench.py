@@ -48,6 +48,24 @@ def make_workbook(path: Path, rows: int, cols: int, seed: int = 7) -> None:
     wb.close()
 
 
+def make_csv(path: Path, rows: int, cols: int, seed: int = 7) -> None:
+    import csv
+
+    rnd = random.Random(seed)
+    header = (HEAD + [f"Колонка {i}" for i in range(len(HEAD), cols)])[:cols]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(header)
+        for i in range(rows):
+            row = [i + 1, rnd.choice(BRANDS), rnd.choice(CATS),
+                   round(rnd.uniform(0, 5000), 2), rnd.randint(0, 5),
+                   f"2026-11-{rnd.randint(1, 28):02d}",
+                   f"Товар номер {i}", 4600000000000 + i, rnd.choice(["Казань", "Москва", "Тула"]),
+                   rnd.choice(["Продажа", "Возврат"])]
+            row += [rnd.randint(0, 100) for _ in range(len(HEAD), cols)]
+            w.writerow(row)
+
+
 def rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
 
@@ -58,18 +76,23 @@ def main() -> None:
     ap.add_argument("--cols", type=int, default=10)
     ap.add_argument("--workdir", default=None, help="каталог для файлов (по умолчанию временный)")
     ap.add_argument("--keep", action="store_true", help="не удалять файлы после прогона")
+    ap.add_argument("--format", choices=["xlsx", "csv"], default="xlsx")
     a = ap.parse_args()
 
     work = Path(a.workdir) if a.workdir else Path(tempfile.mkdtemp(prefix="bench-"))
     work.mkdir(parents=True, exist_ok=True)
-    src = work / f"synthetic_{a.rows}x{a.cols}.xlsx"
+    src = work / f"synthetic_{a.rows}x{a.cols}.{a.format}"
 
     t0 = time.time()
     if not src.exists():
-        make_workbook(src, a.rows, a.cols)
+        if a.format == "csv":
+            make_csv(src, a.rows, a.cols)
+        else:
+            make_workbook(src, a.rows, a.cols)
     gen = time.time() - t0
 
-    result = {"rows": a.rows, "cols": a.cols, "file_mb": round(src.stat().st_size / 1e6, 1),
+    result = {"rows": a.rows, "cols": a.cols, "format": a.format,
+              "file_mb": round(src.stat().st_size / 1e6, 1),
               "generate_s": round(gen, 1)}
 
     t = time.time()
@@ -102,7 +125,7 @@ def main() -> None:
     result["sums_ms"] = round((time.time() - t) * 1000, 1)
 
     t = time.time()
-    out = work / "saved.xlsx"
+    out = work / ("saved.csv" if a.format == "csv" else "saved.xlsx")
     doc.edit(sheet.name, 0, 3, "1 234,56")
     doc.save(out)
     result["save_s"] = round(time.time() - t, 1)

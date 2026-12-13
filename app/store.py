@@ -58,6 +58,93 @@ def csv_safe(value):
     return value
 
 
+
+
+def _compact_text(col):
+    """Обрезает пробелы по краям и пустые строки делает null. Внутренние не трогает."""
+    out = pc.utf8_trim_whitespace(col)
+    return pc.if_else(pc.equal(out, ""), pa.scalar(None, pa.string()), out)
+
+
+def _no_spaces(col):
+    """Копия без пробелов и NBSP — только для распознавания чисел."""
+    out = pc.replace_substring(col, pattern="\u00a0", replacement="")
+    return pc.replace_substring(out, pattern=" ", replacement="")
+
+
+def _csv_numeric(col):
+    """Столбец текста → float64, если почти всё числа (в том числе «1 234,56»)."""
+    dotted = pc.replace_substring(col, pattern=",", replacement=".")
+    try:
+        return pc.cast(dotted, pa.float64(), safe=False)
+    except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
+        return None
+
+
+def _csv_column(col):
+    """Один столбец прочитанного CSV → (массив, вид)."""
+    if pa.types.is_date(col.type) or pa.types.is_timestamp(col.type):
+        return pc.cast(col, pa.string()), "date"
+    if pa.types.is_integer(col.type) or pa.types.is_floating(col.type):
+        return pc.cast(col, pa.float64()), "num"
+    if not (pa.types.is_string(col.type) or pa.types.is_large_string(col.type)):
+        return col, "text"
+    filled = len(col) - col.null_count
+    text = _compact_text(col)
+    num = _csv_numeric(_no_spaces(text))
+    if num is not None:
+        valid = len(num) - num.null_count
+        if filled and valid / filled > 0.95:
+            return num, "num"
+    mask = pc.match_substring_regex(pc.fill_null(text, ""), r"^\d{4}-\d{2}-\d{2}$")
+    hits = pc.sum(pc.cast(pc.fill_null(mask, False), pa.int64())).as_py() or 0
+    if filled and hits / filled > 0.95:
+        return text, "date"
+    return text, "text"
+
+
+def _risky_text(col):
+    """Маска значений, которые Excel примет за формулу."""
+    mask = None
+    for pattern in ("=", "+", "@", "\t", "\r"):
+        hit = pc.starts_with(col, pattern=pattern)
+        mask = hit if mask is None else pc.or_kleene(mask, hit)
+    minus = pc.starts_with(col, pattern="-")
+    if minus is not None:
+        numbers = None
+        try:
+            numbers = pc.is_valid(pc.cast(col, pa.float64(), safe=False))
+        except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
+            numbers = None
+        unsafe_minus = minus if numbers is None else pc.and_kleene(minus, pc.invert(numbers))
+        mask = unsafe_minus if mask is None else pc.or_kleene(mask, unsafe_minus)
+    return pc.fill_null(mask, False)
+
+
+def _sanitize_table(table: pa.Table) -> pa.Table:
+    cols, names = [], []
+    for i in range(table.num_columns):
+        col = table.column(i)
+        names.append(table.column_names[i])
+        if pa.types.is_string(col.type) or pa.types.is_large_string(col.type):
+            risky = _risky_text(col)
+            if (pc.sum(pc.cast(risky, pa.int64())).as_py() or 0) > 0:
+                quoted = pc.binary_join_element_wise(pa.scalar("'"), col, pa.scalar(""))
+                col = pc.if_else(risky, quoted, col)
+        cols.append(col)
+    return pa.table(cols, names=names)
+
+
+def csv_bytes(table: pa.Table, delimiter: str = ";") -> bytes:
+    """Таблица → CSV в памяти, с защитой от формул Excel."""
+    import pyarrow.csv as pacsv
+
+    sink = pa.BufferOutputStream()
+    pacsv.write_csv(_sanitize_table(table), sink,
+                    write_options=pacsv.WriteOptions(delimiter=delimiter, include_header=True))
+    return b"\xef\xbb\xbf" + sink.getvalue().to_pybytes()
+
+
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RU_DATE_RE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
 NUM_RE = re.compile(r"^[-+]?\d{1,3}(?:[ \u00a0]\d{3})*(?:[.,]\d+)?$|^[-+]?\d+(?:[.,]\d+)?$")
@@ -477,32 +564,16 @@ class Document:
             sep = dialect.delimiter
         except _csv.Error:
             sep = "," if text.count(",") >= text.count(";") else ";"
-        import pandas as pd
+        import pyarrow.csv as pacsv
 
-        df = pd.read_csv(self.path, sep=sep, dtype=str, keep_default_na=False, na_values=[""])
-        cols = []
-        for name in df.columns:
-            s = df[name]
-            nonnull = s.dropna()
-            converted = None
-            kind = "text"
-            if len(nonnull):
-                as_num = nonnull.map(lambda v: parse_user_value(v))
-                nums = [v for v in as_num if isinstance(v, (int, float)) and not isinstance(v, bool)]
-                dates = [v for v in as_num if isinstance(v, str) and DATE_RE.match(v)]
-                if len(nums) / len(nonnull) > 0.95:
-                    converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.float64())
-                    kind = "num"
-                elif len(dates) / len(nonnull) > 0.95:
-                    converted = pa.array([None if v in (None, "") else parse_user_value(v) for v in s], type=pa.string())
-                    kind = "date"
-            if converted is None:
-                converted = pa.array([None if v in (None, "") else str(v) for v in s], type=pa.string())
-                kind = "text"
-            cols.append((str(name), converted, kind))
-        table = pa.table({n: a for n, a, _ in cols})
-        kinds = [k for _, _, k in cols]
-        self.sheets.append(Sheet(self, self.path.stem, table, kinds))
+        table = pacsv.read_csv(self.path, parse_options=pacsv.ParseOptions(delimiter=sep))
+        cols, kinds = [], []
+        for i in range(table.num_columns):
+            converted, kind = _csv_column(table.column(i))
+            cols.append(converted)
+            kinds.append(kind)
+        merged = pa.table({str(name): col for name, col in zip(table.column_names, cols, strict=True)})
+        self.sheets.append(Sheet(self, self.path.stem, merged, kinds))
 
     # --- доступ
     def sheet_by_name(self, name: str | None):
@@ -841,9 +912,6 @@ class Document:
     def export_csv(self, target, sheet_name=None, delimiter=";") -> Path:
         s = self.sheet(sheet_name)
         target = Path(target).expanduser().resolve()
-        with open(target, "w", encoding="utf-8-sig", newline="") as f:
-            w = _csv.writer(f, delimiter=delimiter, lineterminator="\n")
-            w.writerow(s.column_names)
-            for r in range(s.nrows):
-                w.writerow(["" if (v := csv_safe(s.value(r, c))) is None else v for c in range(s.ncols)])
+        table = pa.table({name: s.col(i) for i, name in enumerate(s.column_names)})
+        target.write_bytes(csv_bytes(table, delimiter))
         return target

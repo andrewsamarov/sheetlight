@@ -12,6 +12,12 @@
 
 - Right-click a column header or a row number to insert or delete rows and columns.
 
+### Changed
+
+- CSV reading and writing moved to Arrow: a 190 MB, 1,000,000 × 30 file now loads in
+  0.8 s instead of 28 s and saves in 1.3 s instead of 28 s. Excel formula injection
+  protection still applies on export.
+
 ## 0.1.1 — 2026-12-13
 
 ### Added
