@@ -37,19 +37,50 @@ jobs:
       - name: Build bundle
         run: python -m PyInstaller packaging/sheetlight.spec --noconfirm
 
-      - name: Selftest (bundle, macOS)
+      - name: Selftest and DMG (macOS)
         if: runner.os == 'macOS'
-        run: dist/Sheetlight.app/Contents/MacOS/Sheetlight --selftest
+        run: |
+          dist/Sheetlight.app/Contents/MacOS/Sheetlight --selftest
+          chmod +x packaging/make_dmg.sh
+          packaging/make_dmg.sh dist/Sheetlight.app dist/Sheetlight.dmg
 
-      - name: Selftest (bundle, Windows)
+      - name: Selftest and installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist\Sheetlight\Sheetlight.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "packaging\sheetlight.iss"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/
-          if-no-files-found: error
+          path: |
+            dist/Sheetlight.dmg
+            dist/Sheetlight-Setup.exe
+            dist/Sheetlight/**
+          if-no-files-found: warn
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find artifacts -type f \( -name '*.dmg' -o -name 'Sheetlight-Setup.exe' \) -print
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Sheetlight ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            $(find artifacts -type f \( -name '*.dmg' -o -name 'Sheetlight-Setup.exe' \))

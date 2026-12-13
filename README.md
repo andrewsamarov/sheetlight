@@ -62,6 +62,18 @@ For comparison, pandas with openpyxl reads the same file in 62 s and takes 874 M
 
 ## Install
 
+Grab an installer from [Releases](https://github.com/andrewsamarov/sheetlight/releases):
+`Sheetlight.dmg` for macOS, `Sheetlight-Setup.exe` for Windows. On macOS drag the app
+to Applications. The builds are not signed with an Apple or Microsoft certificate yet,
+so the first launch needs a detour:
+
+- macOS: right click the app, choose Open, then Open again. If macOS says the app is
+  damaged, run `xattr -dr com.apple.quarantine /Applications/Sheetlight.app`.
+- Windows: SmartScreen shows "Windows protected your PC". Click "More info" and then
+  "Run anyway".
+
+From source, if you prefer:
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[desktop]"

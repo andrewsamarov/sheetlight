@@ -61,6 +61,18 @@ Sheetlight открывает большие xlsx и csv, даёт фильтр�
 
 ## Установка
 
+Готовые установщики лежат в [Releases](https://github.com/andrewsamarov/sheetlight/releases):
+`Sheetlight.dmg` для macOS, `Sheetlight-Setup.exe` для Windows. На macOS приложение
+перетаскивается в «Программы». Подписи Apple и Microsoft пока нет, поэтому первый
+запуск требует обхода:
+
+- macOS: правый клик по приложению → «Открыть» → «Открыть». Если система говорит,
+  что приложение повреждено: `xattr -dr com.apple.quarantine /Applications/Sheetlight.app`.
+- Windows: SmartScreen покажет «Windows защитила ваш компьютер». Нажать «Подробнее»
+  → «Выполнить в любом случае».
+
+Из исходников, если так удобнее:
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[desktop]"
