@@ -159,14 +159,16 @@ PROTECTED = ("Desktop", "Documents", "Downloads", "Library/Mobile Documents")
 def protected_dir(path: Path) -> bool:
     """Папки, к которым macOS не пускает без запроса разрешения."""
     try:
-        text = str(Path(path).expanduser().resolve())
+        target = Path(path).expanduser().resolve()
     except OSError:
         return False
-    home = str(Path.home())
     for sub in PROTECTED:
-        if text.startswith(home + "/" + sub):
-            return True
-    return text.startswith("/Volumes/")
+        try:
+            if target.is_relative_to((Path.home() / sub).resolve()):
+                return True
+        except (OSError, ValueError):
+            continue
+    return target.is_relative_to(Path("/Volumes"))
 
 
 def app_version() -> str:
