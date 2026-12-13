@@ -1,6 +1,7 @@
 """Безопасность локального приложения: имена файлов, привязка, состояние, код."""
 from __future__ import annotations
 
+import os
 import re
 import stat
 from pathlib import Path
@@ -40,6 +41,8 @@ def test_server_listens_on_loopback_only():
 
 
 def test_state_dir_is_private():
+    if os.name == "nt":
+        pytest.skip("на Windows права POSIX не применяются, каталог уже в %APPDATA%")
     state = paths.state_dir()
     mode = stat.S_IMODE(state.stat().st_mode)
     assert mode & 0o077 == 0, oct(mode)
