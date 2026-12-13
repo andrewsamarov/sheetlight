@@ -83,9 +83,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          find artifacts -type f \( -name '*.dmg' -o -name 'Sheetlight-Setup.exe' \) -print
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Sheetlight ${GITHUB_REF_NAME#v}" \
-            --generate-notes \
-            $(find artifacts -type f \( -name '*.dmg' -o -name 'Sheetlight-Setup.exe' \))
+          FILES=$(find artifacts -type f \( -name '*.dmg' -o -name 'Sheetlight-Setup.exe' \))
+          echo "$FILES"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # тег могли переставить на тот же номер — обновляем файлы релиза
+            gh release upload "$GITHUB_REF_NAME" $FILES --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Sheetlight ${GITHUB_REF_NAME#v}" \
+              --generate-notes \
+              $FILES
+          fi
