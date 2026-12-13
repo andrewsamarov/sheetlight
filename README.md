@@ -1,202 +1,120 @@
-# Sheetlight — быстрый просмотр и правка больших xlsx/csv
+# Sheetlight
 
-Локальный редактор таблиц для macOS и Windows: открывает выгрузки на сотни тысяч
-строк за секунды, фильтрует по значениям, сортирует по нескольким столбцам,
-правит ячейки, считает суммы и формулы, сохраняет обратно с оформлением.
+Sheetlight opens big xlsx and csv files, lets you filter and edit them, and saves the
+result without touching the formatting. It runs on your machine, talks to 127.0.0.1
+only, and has no accounts, no ads and no telemetry.
 
-![Скриншот Sheetlight](docs/screenshot.png)
+![Sheetlight](docs/screenshot.png)
 
-Всё локально: 127.0.0.1, без аккаунтов, без рекламы и телеметрии. Интернет нужен
-только если включить необязательную панель «Спросить» и подключить свой ключ
-любого OpenAI-совместимого API — по умолчанию она скрыта.
+[Русская версия](README.ru.md)
 
-## Установка
+## Why it exists
+
+I work with marketplace exports: 143,000 rows, 88 columns, about 80 MB per weekly
+report. Numbers refuses files that size. LibreOffice opens them and then thinks for a
+second on every filter click. Excel would do the job, but I wanted something local and
+quick that would not fight me over a single sum.
+
+So the app is a local web UI on top of Arrow tables. Parsing is done by calamine,
+filtering and sorting by Arrow's C++ kernels, and the window is a webview. Python only
+glues the parts together.
+
+## What it does
+
+It opens xlsx, xlsm and csv, with sheets as tabs. For csv it guesses the separator and
+handles a decimal comma, which most Russian exports use.
+
+Filtering works by value with checkboxes and counts, or by numeric range. Sorting goes
+from the filter panel or with a Shift-click on a header, and you can stack several
+columns with priority marks.
+
+Editing: type a value, paste a TSV block, fill down or right with ⌘D and ⌘R, insert and
+delete rows or columns, find and replace across the sheet. Undo reverts one operation
+at a time, including a replace that touched thousands of cells.
+
+Saving patches the xlsx in place. The file is copied and only the cells you changed are
+rewritten in the sheet XML, so styles, column widths, merged cells and charts survive.
+Formulas are written with a cached value and `fullCalcOnLoad`, which keeps Excel from
+showing zeros after reopening.
+
+Formulas cover the usual set: SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ROUND, ABS, IF,
+AND, OR, NOT, cell references, ranges and `'Sheet'!A1`.
+
+There is an optional Ask panel that sends a question to an OpenAI-compatible API and
+shows the filter conditions it suggests. It stays hidden until you configure a key, and
+it only ever sends the column schema, never the data.
+
+## Numbers
+
+Measured on an M3 Pro with a 143,219 × 88 export, 80 MB:
+
+| What | Time |
+|---|---|
+| First rows on screen | 0.7 s |
+| Full load | 3.7 s |
+| Filter, warm | 5–6 ms |
+| Sort, warm | 6 ms |
+| Save with formatting kept | 4.2 s (7.3 s with number formats) |
+| Memory after load | 375 MB |
+| Memory after six different sorts | 391 MB |
+
+For comparison, pandas with openpyxl reads the same file in 62 s and takes 874 MB.
+
+## Install
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[desktop]"          # с окном; без [desktop] — только локальный сервер
+pip install -e ".[desktop]"
 ```
 
-## Запуск
+Drop `[desktop]` if you only want the local server and a browser tab.
+
+## Run
 
 ```bash
-sheetlight "путь/к/файлу.xlsx"        # или .csv; без аргумента — пустая таблица
-python3 -m app.launch "файл.xlsx"     # из консоли, с логами
+sheetlight report.xlsx        # or .csv; no argument opens an empty sheet
+python3 -m app.launch report.xlsx
 ```
 
-Демо-файл для проверки: `demo/demo.xlsx` (200 строк, формулы, формат денег).
-Сгенерировать заново: `python3 scripts/make_demo.py demo/demo.xlsx`.
+A demo file is included: `demo/demo.xlsx`, 200 rows with formulas and a money format.
+Regenerate it with `python3 scripts/make_demo.py demo/demo.xlsx`.
 
-Внутри окна: `⌘O` — открыть файл, `⌘S` — сохранить, `⇧⌘S` — сохранить как,
-`⌘K` — спросить Hermes, `⌘/` — список клавиш.
+Inside the window: ⌘O opens a file, ⌘S saves, ⇧⌘S saves a copy, ⌘H opens find and
+replace, ⌘K opens the Ask panel, ⌘/ lists the shortcuts. On Windows the same keys use
+Ctrl.
 
-## Открытие двойным кликом
+## What it does not do
 
-`.xlsx`, `.xls` и `.csv` открываются двойным кликом в Finder: обработчиком
-зарегистрировано `TableOpener.app` — крошечное нативное приложение (Objective-C,
-`opener/opener.m`). Оно получает файл от LaunchServices и передаёт его
-работающему Sheetlight по HTTP (`/api/open`), а если Sheetlight не запущен — стартует его
-с этим файлом. Сам Sheetlight не заявляет права на документы: у скриптовых .app macOS
-иначе показывает диалог «python3 cannot open files…».
+Inserting or deleting rows and columns makes the app rewrite the whole sheet on save,
+because a patch cannot describe a row shift. Formatting, merged cells and charts can be
+lost that way. The UI warns you before the edit and keeps a `.bak` file.
 
-Перерегистрировать обработчик, если он слетел:
+The Windows build is prepared in CI but I have not run it on real Windows myself. If you
+do, expect the usual first-run issues: DPI scaling and file associations.
+
+Very large replacements are capped. More than 20,000 cells asks for confirmation, more
+than 100,000 is refused, since edits live in memory and in the undo stack.
+
+## Build
+
+PyInstaller does not cross-compile, so `.app` is built on macOS and `.exe` on Windows.
+`.github/workflows/package.yml` does both on GitHub runners.
 
 ```bash
-python3 - <<'PY'
-from CoreServices import LSSetDefaultRoleHandlerForContentType, kLSRolesAll, LSRegisterURL
-from Foundation import NSURL
-LSRegisterURL(NSURL.fileURLWithPath_("<путь к репозиторию>/TableOpener.app"), True)
-for u in ("org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xls",
-          "public.comma-separated-values-text"):
-    print(u, LSSetDefaultRoleHandlerForContentType(u, kLSRolesAll, "local.wbtable.opener"))
-PY
+python -m pip install -e ".[desktop]" pyinstaller
+python -m PyInstaller packaging/sheetlight.spec --noconfirm
 ```
 
-## Что умеет
+Build in a clean virtualenv. Building from an Anaconda base pulls torch, scipy and
+sklearn into the bundle, and the app grows from 210 MB to 1.3 GB.
 
-- **Открытие**: xlsx/xlsm (все листы, вкладки внизу), csv с автоопределением разделителя
-  (`;` `,` `Tab`) и десятичной запятой/точки; если первый лист — титульный (меньше
-  5 строк), открывается лист с данными.
-- **Фильтр по значениям**: клик по воронке в заголовке → список значений с чекбоксами,
-  поиском и количеством строк; «Все/Ничего/Инвертировать»; для числовых столбцов с
-  большим числом значений — режим диапазона «от/до». Фильтры комбинируются, показываются
-  чипами над таблицей и снимаются по одному.
-- **Сортировка** — из панели фильтра (↑/↓) или Shift+кликом по заголовку; несколько
-  столбцов складываются в приоритетный список (метки ▲1/▲2), повторный клик
-  переворачивает, третий — убирает.
-- **Формат чисел** — меню «Формат столбца»: целое, деньги (₽), процент, дата,
-  как есть. Это отображение, данные не меняются; выбор запоминается для файла и листа.
-- **Поиск и замена** — ⌘H: по тексту (подстрока) и по числам (совпадение
-  значения; замена тоже должна быть числом — иначе честно сообщаем, сколько
-  ячеек пропущено). Регистр — по галочке. Замена и заполнение диапазона
-  отменяются одним шагом. Колонки-даты и ячейки с формулами не трогаются.
-  Крупная замена (>20 тыс. ячеек) спрашивает подтверждение, >100 тыс. —
-  отклоняется: правки держатся в памяти и в истории отмены.
-- **Шапка закреплена** — при вертикальной прокрутке остаётся на месте.
-- **Вставка и удаление строк/столбцов** — из меню, с подтверждением. Это
-  структурная правка: сохранение идёт полной перезаписью листа, поэтому
-  оформление, объединения и диаграммы могут не сохраниться (делается `.bak`).
-- **Правка**: двойной клик или `Enter`, ввод в строке формул, вставка блока из буфера
-  (`⌘V`, TSV из Excel/Sheets с авторазбором чисел: `36.53` и `36,53` равнозначны).
-- **Формулы**: `=SUM(A1:A10)`, `AVERAGE`, `COUNT`, `COUNTA`, `MIN`, `MAX`, `ROUND`, `ABS`,
-  `IF`, `AND`, `OR`, `NOT`, ссылки, диапазоны, `'Лист'!A1`, операторы и сравнения.
-  Пересчёт инкрементальный: после правки пересчитываются только зависимые ячейки.
-- **Отмена/повтор**: `⌘Z` / `⇧⌘Z`, история на сервере.
-- **Суммы**: в строке состояния при выделении числового столбца; суммы по текущей выборке.
-- **Поиск** по всем текстовым столбцам (`⌘F`).
-- **Сохранение без потери оформления**: файл не пересобирается — копируются все
-  части xlsx как есть, меняются только отредактированные ячейки. Стили, ширины,
-  объединённые ячейки и диаграммы остаются. `⌘S` — поверх (с `.bak`), `⇧⌘S` — новый файл.
-- **Экспорт** CSV (`;`) и TSV по текущей выборке — меню «⋯».
-- **Умный режим без модели**: `POST /api/ask-lite` разбирает «сумма по столбцу X
-  где Y = Z», «сколько строк», «за ноябрь 2026» правилами — ответ за ~100 мс,
-  без сети и без ключей (см. `docs/local-ai.md`).
-- **Hermes** (если установлен): `⌘K` — вопрос словами («сумма по столбцу X где Y = Z»). Модель получает
-  только схему (имена и типы столбцов), считает локальный код, возвращает число,
-  условия и кнопку «Применить фильтр». Данные строк на сторону не уходят.
+Headless check of a build: `Sheetlight.app/Contents/MacOS/Sheetlight --selftest`
+(`Sheetlight.exe --selftest` on Windows). It starts the server on a temporary file and
+verifies `/api/meta` and `/api/rows`. Exit code 0 means the bundle works.
 
-## Метрики
+Tests: `python -m pytest`. End-to-end checks: `python scripts/verify.py --big file.xlsx`
+and `python scripts/soak.py --file file.xlsx --ops 200`.
 
-**Реальный файл, 143 219 × 88 (M3 Pro):**
+## License
 
-| Операция | Время |
-|---|---|
-| Первая картинка при холодном открытии (предпросмотр первых 300 строк) | 0,7 с |
-| Первый разбор xlsx 71 МБ → кэш parquet (фоном, интерфейс уже работает) | 3,8–6 с |
-| Повторное открытие (из кэша) | ~0,4 с |
-| Фильтр по столбцу: холодный / тёплый | 82 мс / 5,5 мс (p95 5,9 мс) |
-| Два фильтра одновременно | 16 мс |
-| Сортировка 143 тыс. строк: холодная / тёплая | 61 мс / 5,9 мс |
-| Память: после открытия / после 6 разных сортировок | 375 МБ / 391 МБ (сортировка — индексы, 1,1 МБ) |
-| Нагрузка: 200 смешанных операций | медиана 8 мс, p95 28 мс, +150 МБ (кэш запросов ограничен 128 МБ) |
-| Параллельно 20×5 запросов к строкам | 256 мс, ноль ошибок, одинаковый total |
-| Прыжок в конец таблицы | 5 мс |
-| Сохранение (точечная правка XML) | 4,2 с (было 7,9 с; deflate уровень 1, +1,4 % к размеру файла) |
-| Ответ Hermes | 34–39 с |
-
-**Синтетика, 1 000 000 × 12 (`scripts/bench.py`):**
-
-| Операция | Время |
-|---|---|
-| Генерация тестового xlsx 64 МБ | 34 с |
-| Разбор (ingest) | 4,5 с |
-| Фильтр по значению: холодный / тёплый | 406 мс / 14,5 мс |
-| Сортировка 1 млн строк | 28 мс |
-| Суммы по выборке | 0,3 мс |
-| Сохранение (полная перезапись, резервный путь) | 38 с |
-| Пиковая память (RSS) | 1 086 МБ |
-
-## Устройство
-
-```
-app/
-  store.py    — Document/Sheet: загрузка (fastexcel → Arrow → parquet-кэш в data/cache),
-                правки слоем патчей поверх исходника, формулы, сохранение через xlsxwriter
-  query.py    — фильтры/сортировка/суммы на Arrow + кэш последних запросов
-  formulas.py — движок формул: лексер, парсер, вычислитель (без зависимостей)
-  server.py   — HTTP API + статика + вызов Hermes CLI
-  launch.py   — нативное окно (pywebview/WKWebView) и запуск сервера
-  web/        — интерфейс: grid, фильтры, строка формул, панель Hermes
-Sheetlight.app — бандл: Contents/MacOS/Sheetlight → python3 -m app.launch
-data/cache/   — parquet-кэш разобранных листов (можно удалять)
-legacy/       — первый прототип просмотрщика (только чтение)
-design/       — мокап интерфейса, по которому собран UI
-```
-
-Почему так: разбор xlsx и арифметика уже на Rust/C++ (fastexcel, Arrow), Python только
-склеивает, интерфейс — в WKWebView. Узких мест в Python нет: тёплый фильтр — 5 мс.
-
-## Ограничения
-
-- формул из чужих файлов мы не исполняем: показываем сохранённые значения, пересчитываем
-  только свои поддерживаемые формулы;
-- при сохранении теряется оформление исходника (шрифты, заливки, ширины столбцов);
-- `.xls` читается, если поддерживается парсером, но надёжнее пересохранить в `.xlsx`;
-- файл больше ~1 млн строк будет требовать больше памяти (Arrow держит столбцы в памяти);
-- панель Hermes требует установленный `hermes`: приложение ищет его в PATH, затем в
-  типовых местах (`~/.hermes/hermes-agent/.hermes/bin`, `/opt/homebrew/bin`,
-  `/usr/local/bin`, `~/.local/bin`) и передаёт процессу расширенный PATH — из Finder
-  приложение видит только `/usr/bin:/bin`;
-
-## Разработка
-
-```bash
-python3 -m pip install -e ".[dev,desktop]"
-python3 -m pytest -q          # 56 тестов: формулы, документ, запросы, API
-python3 -m ruff check app tests scripts
-python3 scripts/bench.py --rows 100000 --cols 10     # бенчмарк
-python3 scripts/bench.py --rows 1000000 --cols 12    # 1 млн строк
-```
-
-Структура: `app/store.py` (данные, правки, сохранение), `app/query.py`
-(фильтры/сортировка/суммы), `app/formulas.py` (движок формул),
-`app/server.py` (HTTP API), `app/web/` (интерфейс), `app/launch.py` (окно),
-`opener/opener.m` (нативный обработчик «Открыть с помощью» для macOS).
-
-CI: `.github/workflows/ci.yml` — macOS и Windows, Python 3.11/3.12, ruff + pytest.
-
-## Лицензия
-
-Apache License 2.0 — см. `LICENSE`. Уведомления о зависимостях — в `NOTICE`.
-
-## Сборка приложения
-
-PyInstaller не кросс-компилирует: `.app` собирается на macOS, `.exe` — на Windows
-(в репозитории это делает `.github/workflows/package.yml` на двух раннерах).
-Собирать нужно в чистом окружении: из anaconda-питона PyInstaller затягивает в
-бандл torch, scipy и sklearn, и `.app` вырастает с ~250 МБ до 1,3 ГБ.
-
-    python -m pip install -e ".[desktop]" pyinstaller
-    python -m PyInstaller packaging/sheetlight.spec --noconfirm
-
-    # macOS: dist/Sheetlight.app (запуск: open -a dist/Sheetlight.app), ~200 МБ
-    # Windows: dist/Sheetlight/Sheetlight.exe (onedir — стартует быстрее onefile)
-
-Запуск без файла открывает пустую таблицу — приложение не выходит молча.
-
-Проверка сборки без окна: `Sheetlight.app/Contents/MacOS/Sheetlight --selftest` (на Windows —
-`Sheetlight.exe --selftest`). Команда поднимает сервер на временном файле и проверяет
-`/api/meta` и `/api/rows`; код возврата 0 — сборка рабочая. Версия: `--version`.
-
-Состояние (последний файл, порт, кэш parquet) лежит вне бандла: macOS —
-`~/Library/Application Support/wbtable`, Windows — `%APPDATA%\wbtable`.
+Apache-2.0. Third-party licenses are listed in `NOTICE`.
