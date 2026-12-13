@@ -38,11 +38,11 @@ def test_formula_edit_and_recalc(sample_xlsx):
     doc = Document.open(sample_xlsx)
     sheet = doc.sheets[0]
     value = doc.edit(sheet.name, 0, 2, "=SUM(C3:C4)")
-    # C3 и C4 — третья и четвёртая строки данных: 2190.25 и 450
-    assert value == pytest.approx(2190.25 + 450.0)
+    # ссылки в формулах — в координатах Excel: C3 и C4 — Тоник и Сыворотка
+    assert value == pytest.approx(890.0 + 2190.25)
     # формула сохраняется как текст, а отображается значение
     assert sheet.formula_text(0, 2) == "=SUM(C3:C4)"
-    assert sheet.value(0, 2) == pytest.approx(2640.25)
+    assert sheet.value(0, 2) == pytest.approx(3080.25)
 
 
 def test_formula_error_shows_code(sample_xlsx):
@@ -86,7 +86,7 @@ def test_save_roundtrip(sample_xlsx, tmp_path):
     again = Document.open(out)
     s2 = again.sheets[0]
     assert s2.value(0, 0) == "Крем обновлённый"
-    assert s2.value(0, 2) == pytest.approx(2640.25)
+    assert s2.value(0, 2) == pytest.approx(3080.25)
     assert again.meta()["dirty"] is False
 
 
@@ -233,14 +233,26 @@ def test_state_and_cache_live_outside_app_dir():
 def test_formula_new_functions_roundtrip(sample_xlsx, tmp_path):
     doc = Document.open(sample_xlsx)
     sheet = doc.sheets[0]
-    value = doc.edit(sheet.name, 0, 3, '=SUMIF(B1:B5,"Уход",C1:C5)')
+    value = doc.edit(sheet.name, 0, 3, '=SUMIF(B2:B6,"Уход",C2:C6)')
     assert value == pytest.approx(1234.5 + 890.0 + 2190.25)
-    assert doc.edit(sheet.name, 1, 3, '=COUNTIF(C1:C5,">1000")') == 2
-    assert doc.edit(sheet.name, 2, 3, '=IFERROR(C1/0,"делитель ноль")') == "делитель ноль"
+    assert doc.edit(sheet.name, 1, 3, '=COUNTIF(C2:C6,">1000")') == 2
+    assert doc.edit(sheet.name, 2, 3, '=IFERROR(C2/0,"делитель ноль")') == "делитель ноль"
     out = tmp_path / "out.xlsx"
     doc.save(out)
     wb = openpyxl.load_workbook(out)
     ws = wb.active
-    assert ws["D2"].value == '=SUMIF(B1:B5,"Уход",C1:C5)'
-    assert ws["D3"].value == '=COUNTIF(C1:C5,">1000")'
-    assert ws["D4"].value == '=IFERROR(C1/0,"делитель ноль")'
+    assert ws["D2"].value == '=SUMIF(B2:B6,"Уход",C2:C6)'
+    assert ws["D3"].value == '=COUNTIF(C2:C6,">1000")'
+    assert ws["D4"].value == '=IFERROR(C2/0,"делитель ноль")'
+
+
+def test_saved_formula_points_to_the_same_cells(sample_xlsx, tmp_path):
+    """Приложение и Excel должны считать одно и то же: строка 1 в интерфейсе — это строка 2 файла."""
+    doc = Document.open(sample_xlsx)
+    sheet = doc.sheets[0]
+    value = doc.edit(sheet.name, 0, 2, "=SUM(C3:C4)")
+    out = tmp_path / "same.xlsx"
+    doc.save(out)
+    ws = openpyxl.load_workbook(out).active
+    assert ws["C2"].value == "=SUM(C3:C4)"
+    assert value == pytest.approx(ws["C3"].value + ws["C4"].value)

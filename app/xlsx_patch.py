@@ -346,7 +346,7 @@ def _insert_sorted(row, cell, idx: int) -> None:
 def _rewrite_sheet(src: zipfile.ZipFile, sheet_path: str, out,
                    changes: dict[tuple[int, int], object], kinds: dict[int, str],
                    date_styles: set[int], formats: dict[int, str] | None = None,
-                   xf_for=None) -> None:
+                   xf_for=None, offset: int = 1) -> None:
     """Потоково переписывает XML листа, меняя только нужные строки."""
     rows_changed: dict[int, dict[int, object]] = {}
     for (r, c), v in changes.items():
@@ -377,7 +377,7 @@ def _rewrite_sheet(src: zipfile.ZipFile, sheet_path: str, out,
                 out.write(prefix)
                 m = re.match(rb'<row [^>]*?r="(\d+)"', row_xml)
                 number = int(m.group(1)) if m else -1
-                data_row = number - 2          # строка 1 — заголовок
+                data_row = number - 1 - offset   # над данными offset строк
                 if data_row in rows_changed:
                     row_xml = _patch_row(row_xml, rows_changed.pop(data_row), kinds, date_styles)
                 if formats:
@@ -407,7 +407,8 @@ def _force_recalc(workbook_xml: bytes) -> bytes:
 def save_patched(src_path: str | Path, dst_path: str | Path,
                  changes_by_sheet: dict[str, dict[tuple[int, int], object]],
                  kinds_by_sheet: dict[str, dict[int, str]] | None = None,
-                 formats_by_sheet: dict[str, dict[int, str]] | None = None) -> Path:
+                 formats_by_sheet: dict[str, dict[int, str]] | None = None,
+                 offsets: dict[str, int] | None = None) -> Path:
     """Копирует xlsx и меняет только указанные ячейки.
 
     changes_by_sheet: {имя листа: {(строка, столбец): значение}}
@@ -417,10 +418,11 @@ def save_patched(src_path: str | Path, dst_path: str | Path,
     dst_path = Path(dst_path)
     kinds_by_sheet = kinds_by_sheet or {}
     formats_by_sheet = formats_by_sheet or {}
+    offsets = offsets or {}
     tmp = dst_path.with_suffix(dst_path.suffix + ".tmp")
 
     try:
-        _copy_with_patches(src_path, tmp, changes_by_sheet, kinds_by_sheet, formats_by_sheet)
+        _copy_with_patches(src_path, tmp, changes_by_sheet, kinds_by_sheet, formats_by_sheet, offsets)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -431,7 +433,8 @@ def save_patched(src_path: str | Path, dst_path: str | Path,
 def _copy_with_patches(src_path: Path, tmp: Path,
                        changes_by_sheet: dict[str, dict[tuple[int, int], object]],
                        kinds_by_sheet: dict[str, dict[int, str]],
-                       formats_by_sheet: dict[str, dict[int, str]] | None = None) -> None:
+                       formats_by_sheet: dict[str, dict[int, str]] | None = None,
+                       offsets: dict[str, int] | None = None) -> None:
     formats_by_sheet = formats_by_sheet or {}
     with zipfile.ZipFile(src_path) as zin:
         sheet_map = _read_sheet_map(zin)
@@ -454,7 +457,8 @@ def _copy_with_patches(src_path: Path, tmp: Path,
                         _rewrite_sheet(zin, data_name, out,
                                        dict(changes_by_sheet.get(target_sheet) or {}),
                                        kinds_by_sheet.get(target_sheet, {}), date_styles,
-                                       formats_by_sheet.get(target_sheet), xf_for)
+                                       formats_by_sheet.get(target_sheet), xf_for,
+                                       (offsets or {}).get(target_sheet, 1))
                         out.flush()
                 elif data_name == "xl/styles.xml" and styles_bytes is not None:
                     zout.writestr(info, styles_bytes)

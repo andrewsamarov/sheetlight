@@ -98,7 +98,7 @@ def _column_from_values(values: list) -> tuple[pa.Array, str]:
     return pa.array([None if v is None else str(v) for v in cleaned], type=pa.string()), "text"
 
 
-def _rescue_header(wb, sheet_name: str) -> pa.Table:
+def _rescue_header(wb, sheet_name: str) -> tuple[pa.Table, int]:
     """Ищем настоящую строку заголовка в первых строках листа."""
     raw = wb.load_sheet(sheet_name, header_row=None).to_arrow()
     if isinstance(raw, pa.RecordBatch):
@@ -123,14 +123,14 @@ def _rescue_header(wb, sheet_name: str) -> pa.Table:
         names.append(name)
     body = rows[best_k + 1:]
     if not body:
-        return pa.Table.from_arrays([pa.array([], pa.string()) for _ in names], names=names)
+        return pa.Table.from_arrays([pa.array([], pa.string()) for _ in names], names=names), best_k + 1
     keys = list(body[0].keys())
     cols = []
     for i in range(len(names)):
         values = [row[keys[i]] for row in body]
         col, _kind = _column_from_values(values)
         cols.append(col)
-    return pa.Table.from_arrays(cols, names=names)
+    return pa.Table.from_arrays(cols, names=names), best_k + 1
 
 
 def _detect_kinds(table: pa.Table) -> list[str]:
@@ -149,17 +149,25 @@ def _detect_kinds(table: pa.Table) -> list[str]:
 
 # ------------------------------------------------------------------ лист
 class Sheet:
-    def __init__(self, doc: Document, name: str, table: pa.Table, kinds: list[str]):
+    def __init__(self, doc: Document, name: str, table: pa.Table, kinds: list[str],
+                 offset: int = 1):
         self.doc = doc
         self.name = name
         self.table = table
         self.kinds = kinds
+        # сколько строк над данными (шапка и, если нашли позже, титульные строки)
+        self.offset = max(1, int(offset))
         self.patches: dict[tuple[int, int], tuple[str, object]] = {}
         self._fcache: dict[tuple[int, int], object] = {}
         self._cols: dict[int, pa.Array] = {}
         self._sums: dict[int, float] | None = None
 
     # --- базовые свойства
+    @property
+    def row0(self) -> int:
+        """Номер первой строки данных в терминах Excel (1-based)."""
+        return self.offset + 1
+
     @property
     def nrows(self) -> int:
         return self.table.num_rows
@@ -295,19 +303,26 @@ class _Ctx(formulas.Ctx):
     def _sheet(self, name):
         return self.doc.sheet_by_name(name) if name else self.sheet
 
+    # Ссылки в формулах живут в координатах Excel, а таблица начинается ниже
+    # шапки: сдвигаем на offset, иначе сохранённая формула считает не то.
     def get(self, sheet, row, col):
         s = self._sheet(sheet)
         if s is None:
             raise formulas.FormulaError("#ССЫЛКА", f"нет листа {sheet}")
-        if not (0 <= row < s.nrows and 0 <= col < s.ncols):
+        idx = row - s.offset
+        if not (0 <= idx < s.nrows and 0 <= col < s.ncols):
             return None
-        return s.value(row, col, self.stack)
+        return s.value(idx, col, self.stack)
 
     def range(self, sheet, r1, c1, r2, c2):
         s = self._sheet(sheet)
         if s is None:
             raise formulas.FormulaError("#ССЫЛКА", f"нет листа {sheet}")
-        return [[s.value(r, c, self.stack) for c in range(c1, c2 + 1)] for r in range(r1, r2 + 1)]
+        lo = max(0, r1 - s.offset)
+        hi = min(s.nrows - 1, r2 - s.offset)
+        if hi < lo:
+            return []
+        return [[s.value(r, c, self.stack) for c in range(c1, c2 + 1)] for r in range(lo, hi + 1)]
 
 
 # ------------------------------------------------------------- документ
@@ -383,19 +398,22 @@ class Document:
             cache_parq = self._cache_key(name)
             meta_path = cache_parq.with_suffix(".json")
             if cache_parq.exists() and meta_path.exists():
+                cached = json.loads(meta_path.read_text())
                 table = pq.read_table(cache_parq)
-                kinds = json.loads(meta_path.read_text())["kinds"]
+                kinds = cached["kinds"]
+                offset = int(cached.get("offset", 1))
             else:
                 sheet = wb.load_sheet(name, header_row=0)
                 table = sheet.to_arrow()
                 if isinstance(table, pa.RecordBatch):
                     table = pa.Table.from_batches([table])
+                offset = 1
                 if _looks_misparsed(table):
-                    table = _rescue_header(wb, name)
+                    table, offset = _rescue_header(wb, name)
                 kinds = _detect_kinds(table)
                 table = _normalize_dates(table, kinds)
                 pq.write_table(table, cache_parq, compression="zstd")
-                meta_path.write_text(json.dumps({"kinds": kinds, "sheet": name}))
+                meta_path.write_text(json.dumps({"kinds": kinds, "sheet": name, "offset": offset}))
             names, seen = [], {}
             for cname in table.column_names:
                 base = str(cname).strip() if cname is not None else ""
@@ -407,7 +425,7 @@ class Document:
                     seen[base] = 0
                 names.append(base)
             table = table.rename_columns(names)
-            self.sheets.append(Sheet(self, str(name), table, kinds))
+            self.sheets.append(Sheet(self, str(name), table, kinds, offset))
         if not self.sheets:
             raise ValueError("в файле нет листов")
 
@@ -485,6 +503,7 @@ class Document:
             "sheets": [{
                 "name": s.name,
                 "rows": s.nrows,
+                "row0": s.row0,
                 "cols": [self._col_meta(s, i) for i in range(s.ncols)],
             } for s in self.sheets],
         }
@@ -722,7 +741,8 @@ class Document:
                        if name in s.column_names and fmt in {"int", "money", "pct", "date"}}
                 if idx:
                     by_sheet[s.sheet_name if hasattr(s, "sheet_name") else sheet_name] = idx
-            patch_save(self.path, target, changes, kinds, by_sheet)
+            patch_save(self.path, target, changes, kinds, by_sheet,
+                       {s.name: s.offset for s in self.sheets})
             self._absorb_patches()
             self.path = target
             return target
@@ -756,7 +776,7 @@ class Document:
                 for c in date_idx:
                     cols[c] = [as_dt(v) for v in cols[c]]
                 for i in range(batch.num_rows):
-                    r, rr = base + i, base + i + 1
+                    r, rr = base + i, base + i + sh.offset
                     patches = patches_by_row.get(r)
                     if not patches:
                         ws.write_row(rr, 0, [None if v is None or v == "" else v for v in (col[i] for col in cols)])

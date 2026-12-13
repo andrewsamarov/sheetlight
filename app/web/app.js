@@ -10,6 +10,7 @@ const S = {
   total: 0, sums: {}, fx: {}, pages: new Map(), gen: 0,
   sel: { r: 0, c: 0 }, anchor: null, editing: null,
   hideEmpty: false, filterCol: null, filterState: null,
+  row0: 1,          // номер первой строки данных в Excel
 };
 
 /* ------------------------------------------------------------------ api */
@@ -51,7 +52,7 @@ const colLetter = (i) => {
   return s;
 };
 const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const cellRef = (r, c) => colLetter(c) + (r + 1);
+const cellRef = (r, c) => colLetter(c) + (r + S.row0);
 
 /* --------------------------------------------------------------- boot */
 const IS_MAC = /mac/i.test(navigator.platform || "") || /Macintosh|Mac OS X/i.test(navigator.userAgent || "");
@@ -123,6 +124,7 @@ async function setSheet(name) {
   S.sheet = name;
   const sh = S.meta.sheets.find((s) => s.name === name);
   S.cols = sh.cols;
+  S.row0 = sh.row0 || 1;
   S.kinds = {};
   sh.cols.forEach((c) => (S.kinds[c.name] = c.kind));
   S.widths = loadWidths();
@@ -321,7 +323,7 @@ function render() {
     row.style.top = (r * ROW_H) + "px";
     const rn = document.createElement("div");
     rn.className = "rn" + (r >= r1 && r <= r2 ? " hl" : "");
-    rn.textContent = r + 1;
+    rn.textContent = r + S.row0;
     row.appendChild(rn);
     if (data) {
       visCols().forEach((ci) => {

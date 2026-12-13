@@ -32,6 +32,9 @@ Editing: type a value, paste a TSV block, fill down or right with ⌘D and ⌘R,
 delete rows or columns, find and replace across the sheet. Undo reverts one operation
 at a time, including a replace that touched thousands of cells.
 
+Row numbers and cell addresses follow Excel: the first data row under the header is
+row 2, so a formula means the same thing in the app and after saving.
+
 Saving patches the xlsx in place. The file is copied and only the cells you changed are
 rewritten in the sheet XML, so styles, column widths, merged cells and charts survive.
 Formulas are written with a cached value and `fullCalcOnLoad`, which keeps Excel from
