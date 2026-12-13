@@ -66,7 +66,7 @@ def test_rows_and_sums(api):
 
 
 def test_rows_filters_and_sort(api):
-    f = json.dumps({"Бренд": {"op": "in", "v": ["Гельтек"]}})
+    f = json.dumps({"Бренд": {"op": "in", "v": ["Север"]}})
     data = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=10, f=f)
     assert data["total"] == 3
 
@@ -127,7 +127,7 @@ def test_unopened_document_is_an_error(api):
 def test_ask_lite_sum_with_filter(api):
     res = post_json(api, "/api/ask-lite", {
         "sheet": "Данные",
-        "question": "сумма по столбцу Цена где Бренд = Гельтек",
+        "question": "сумма по столбцу Цена где Бренд = Север",
     })
     assert res["mode"] == "rules"
     assert res["value"] == pytest.approx(1234.5 + 2190.25)

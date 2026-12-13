@@ -28,9 +28,9 @@ def test_count_rows():
 
 
 def test_filter_equals_text():
-    a = parse("сумма где Бренд = Гельтек", COLUMNS)
+    a = parse("сумма где Бренд = Север", COLUMNS)
     assert a.aggregate == "sum"
-    assert {"col": "Бренд", "op": "in", "values": ["Гельтек"]} in a.filters
+    assert {"col": "Бренд", "op": "in", "values": ["Север"]} in a.filters
 
 
 def test_filter_greater_number():

@@ -16,9 +16,9 @@ def values(table, column):
 
 def test_filter_in_values(doc):
     sheet = doc.sheets[0]
-    table = query.apply_filters(sheet, {"Бренд": {"op": "in", "v": ["Гельтек"]}})
+    table = query.apply_filters(sheet, {"Бренд": {"op": "in", "v": ["Север"]}})
     assert table.num_rows == 3
-    assert set(values(table, "Бренд")) == {"Гельтек"}
+    assert set(values(table, "Бренд")) == {"Север"}
 
 
 def test_filter_includes_empty(doc):
@@ -50,7 +50,7 @@ def test_filter_notempty(doc):
 def test_two_filters_and(doc):
     sheet = doc.sheets[0]
     table = query.apply_filters(sheet, {
-        "Бренд": {"op": "in", "v": ["Гельтек"]},
+        "Бренд": {"op": "in", "v": ["Север"]},
         "Цена": {"op": "between", "v": [0, 2000]},
     })
     assert table.num_rows == 1
@@ -84,7 +84,7 @@ def test_distinct_values(doc):
     sheet = doc.sheets[0]
     data = query.distinct_values(sheet, "Бренд")
     counts = {str(v["values"]): v["counts"] for v in data["values"]}
-    assert counts["Гельтек"] == 3
+    assert counts["Север"] == 3
     assert data["total"] == 3
 
 

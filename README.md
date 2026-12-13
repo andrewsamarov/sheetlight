@@ -15,8 +15,8 @@ only, and has no accounts, no ads and no telemetry.
 
 ## Why it exists
 
-I work with marketplace exports: 143,000 rows, 88 columns, about 80 MB per weekly
-report. Numbers refuses files that size. LibreOffice opens them and then thinks for a
+My weekly report is a single file: 143,219 rows, 88 columns, about 80 MB. Numbers
+refuses files that size. LibreOffice opens them and then thinks for a
 second on every filter click. Excel would do the job, but I wanted something local and
 quick that would not fight me over a single sum.
 
