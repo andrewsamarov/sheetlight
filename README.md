@@ -52,9 +52,10 @@ CONCAT, CONCATENATE, SUBSTITUTE, FIND, VALUE, ISBLANK, ISNUMBER, ISTEXT. Criteri
 COUNTIF and SUMIF accept numbers, text, `>`/`<`/`<>` and `*`/`?` wildcards. Cell
 references and `'Sheet'!A1` work everywhere.
 
-There is an optional Ask panel that sends a question to an OpenAI-compatible API and
-shows the filter conditions it suggests. It stays hidden until you configure a key, and
-it only ever sends the column schema, never the data.
+There is an optional Ask panel (⌘K). If the `hermes` CLI is installed, the panel hands
+it the question, the column schema and a local snapshot path, and turns the answer into
+filters; without Hermes only the built-in rule parser works. The app itself sends
+nothing anywhere, and the snapshot never leaves the machine.
 
 ## Numbers
 
