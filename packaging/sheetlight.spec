@@ -69,5 +69,25 @@ if sys.platform == "darwin":
             "NSDocumentsFolderUsageDescription": "Sheetlight открывает таблицы из папки «Документы» по вашему выбору.",
             "NSDownloadsFolderUsageDescription": "Sheetlight открывает таблицы из папки «Загрузки» по вашему выбору.",
             "NSRemovableVolumesUsageDescription": "Sheetlight открывает таблицы с внешних дисков по вашему выбору.",
+            # Без этого macOS не считает приложение обработчиком таблиц и отвечает
+            # «не удалось открыть файлы в формате Office Open XML spreadsheet».
+            "CFBundleDocumentTypes": [
+                {
+                    "CFBundleTypeName": "Spreadsheet",
+                    "CFBundleTypeRole": "Editor",
+                    "LSHandlerRank": "Alternate",
+                    "LSItemContentTypes": [
+                        "org.openxmlformats.spreadsheetml.sheet",
+                        "org.openxmlformats.spreadsheetml.sheet.macroEnabled.12",
+                        "org.openxmlformats.spreadsheetml.template",
+                        "com.microsoft.excel.xls",
+                        "public.comma-separated-values-text",
+                        "public.tab-separated-values-text",
+                    ],
+                    "CFBundleTypeExtensions": [
+                        "xlsx", "xlsm", "xltx", "xls", "csv", "tsv",
+                    ],
+                },
+            ],
         },
     )

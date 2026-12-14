@@ -13,6 +13,11 @@
 - A file passed on the command line (double click, "open with") was ignored when it
   lived in Desktop, Documents or Downloads; only the silent reopen of the last file is
   skipped now.
+- "Open with Sheetlight" and setting it as the default app failed with "cannot open
+  files in the Office Open XML spreadsheet format": the bundle declared no document
+  types, and the open request went to a delegate the Apple Event handler never saw.
+  The bundle now declares xlsx/xlsm/xls/csv/tsv, and files arrive through
+  `application:openFiles:` with a proper reply.
 
 ## 0.1.2 — 2026-12-13
 

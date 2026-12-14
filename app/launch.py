@@ -62,6 +62,7 @@ def last_path() -> Path | None:
 WINDOW = None
 URL = None
 HANDLER = None
+OPEN_DELEGATE = None
 PENDING: list[str] = []
 READY = threading.Event()
 
@@ -93,6 +94,56 @@ def _event_paths(event):
     return out
 
 
+def _event_log(message: str) -> None:
+    """Диагностика Apple Events: в бандле print не видно."""
+    try:
+        from .paths import state_dir
+
+        with open(state_dir() / "events.log", "a", encoding="utf-8") as f:
+            f.write(message + "\n")
+    except OSError:
+        pass
+
+
+def install_open_delegate(on_open) -> bool:
+    """macOS отдаёт открытые файлы делегату приложения, а не нашему Apple Event.
+
+    pywebview ставит свой делегат уже после старта окна, поэтому подменяем его
+    на подкласс с методом application:openFiles: и делаем это из главного потока.
+    """
+    global OPEN_DELEGATE
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+        from webview.platforms.cocoa import BrowserView
+
+        class _Delegate(BrowserView.AppDelegate):          # type: ignore[misc]
+            def application_openFiles_(self, app, files):
+                try:
+                    paths = [str(f) for f in files]
+                    _event_log(f"openFiles: {paths}")
+                    for path in paths:
+                        try:
+                            on_open(path)
+                        except Exception as e:  # noqa: BLE001
+                            _event_log(f"не открылось: {e}")
+                finally:
+                    app.replyToOpenOrPrint_(AppKit.NSApplicationDelegateReplySuccess)
+
+        def patch() -> None:
+            global OPEN_DELEGATE
+            delegate = _Delegate.alloc().init()
+            AppKit.NSApplication.sharedApplication().setDelegate_(delegate)
+            OPEN_DELEGATE = delegate
+            _event_log("делегат открытия установлен")
+
+        AppHelper.callAfter(patch)
+        return True
+    except Exception as e:  # noqa: BLE001
+        _event_log(f"делегат открытия недоступен: {e}")
+        return False
+
+
 def install_open_events(on_open) -> bool:
     """Ловим «Открыть с помощью» и двойной клик по файлу (Apple Event odoc)."""
     global HANDLER
@@ -102,13 +153,21 @@ def install_open_events(on_open) -> bool:
 
         class _OpenHandler(NSObject):
             def handleOpenEvent_withReplyEvent_(self, event, reply):
-                paths = _event_paths(event)
-                print("odoc:", paths)
-                for path in paths:
+                # ответ обязателен: без него macOS считает, что приложение
+                # не умеет открывать такие файлы, и показывает ошибку формата
+                try:
+                    paths = _event_paths(event)
+                    _event_log(f"odoc: {paths}")
+                    for path in paths:
+                        try:
+                            on_open(path)
+                        except Exception as e:  # noqa: BLE001
+                            print("не удалось открыть по событию:", e)
+                finally:
                     try:
-                        on_open(path)
-                    except Exception as e:  # noqa: BLE001
-                        print("не удалось открыть по событию:", e)
+                        reply.sendReply()
+                    except Exception:  # noqa: BLE001
+                        pass
 
         NSApplication.sharedApplication()
         HANDLER = _OpenHandler.alloc().init()
@@ -116,10 +175,10 @@ def install_open_events(on_open) -> bool:
         mgr.setEventHandler_andSelector_forEventClass_andEventID_(
             HANDLER, b"handleOpenEvent:withReplyEvent:", 0x61657674, 0x6F646F63  # 'aevt', 'odoc'
         )
-        print("Apple Events: обработчик установлен")
+        _event_log("обработчик установлен")
         return True
     except Exception as e:  # noqa: BLE001
-        print("Apple Events недоступны:", e)
+        _event_log(f"Apple Events недоступны: {e}")
         return False
 
 
@@ -348,7 +407,13 @@ def main():
 
         WINDOW = webview.create_window("Sheetlight", url, width=1380, height=880, min_size=(960, 600))
         READY.set()
-        webview.start()
+        if sys.platform == "darwin":
+            def _wire() -> None:
+                install_open_delegate(on_open_request)
+
+            webview.start(func=_wire)
+        else:
+            webview.start()
         try:
             PORT_FILE.unlink(missing_ok=True)
         except OSError:
