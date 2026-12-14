@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 — 2026-12-14
+
+### Fixed
+
+- A workbook whose first sheet is a two-row title page ("Общая информация") stayed on
+  that sheet after the full load; the app now switches to the sheet with the data.
+- The window opened only after the first file had been read. On macOS that meant a
+  frozen app whenever the system was waiting for folder permission. HTTP now starts
+  first, the file loads in the background, and after 90 seconds the app says it is
+  waiting for access instead of hanging.
+- A file passed on the command line (double click, "open with") was ignored when it
+  lived in Desktop, Documents or Downloads; only the silent reopen of the last file is
+  skipped now.
+
 ## 0.1.2 — 2026-12-13
 
 ### Fixed

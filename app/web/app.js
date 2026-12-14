@@ -86,11 +86,13 @@ async function boot() {
   wireEvents();
   adaptKeys();
   checkHermes();
-  if (S.meta.preview) waitForLoad();
+  const st = await api("/api/progress").catch(() => ({}));
+  if (S.meta.preview || st.loading) waitForLoad();
 }
 
 /* Пока идёт полный разбор, показываем первые строки и ждём готовности. */
 async function waitForLoad() {
+  const startedOn = S.sheet;
   for (let i = 0; i < 1200; i++) {
     await new Promise((r) => setTimeout(r, 250));
     let st;
@@ -100,7 +102,9 @@ async function waitForLoad() {
     S.meta = await api("/api/meta");
     showFileName();
     renderTabs();
-    await setSheet(S.sheet || (S.meta.active || S.meta.sheets[0].name));
+    // если человек не переключал лист сам, идём туда, где данные, а не в шапку отчёта
+    const target = S.sheet === startedOn ? (S.meta.active || S.sheet) : S.sheet;
+    await setSheet(target || S.meta.sheets[0].name);
     renderStatus();
     toast("Файл загружен полностью");
     return;

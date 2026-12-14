@@ -288,10 +288,17 @@ def main():
         install_open_events(on_open_request)
 
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    path = Path(args[0]).expanduser().resolve() if args else last_path()
-    # Файл из «Рабочего стола», «Документов» или «Загрузок» сами не открываем:
-    # иначе macOS на каждом запуске спрашивает доступ к этим папкам.
-    if path is not None and (not path.exists() or (sys.platform == "darwin" and protected_dir(path))):
+    path: Path | None
+    if args:
+        # файл передали явно (двойной клик, CLI) — открываем, даже если папка защищённая
+        path = Path(args[0]).expanduser().resolve()
+    else:
+        path = last_path()
+        # прошлый файл из «Рабочего стола», «Документов» или «Загрузок» сами не открываем:
+        # иначе macOS на каждом запуске спрашивает доступ к этим папкам
+        if path is not None and sys.platform == "darwin" and protected_dir(path):
+            path = None
+    if path is not None and not path.exists():
         path = None
     if path is not None:
         remember(path)

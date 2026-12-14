@@ -585,19 +585,47 @@ def _cell(v):
     return "" if v is None else str(v)
 
 
-def serve(path: str | None = None, port: int = 8767, open_browser: bool = False):
-    if path:
-        meta = open_document(path)
-    else:
+FIRST_OPEN_TIMEOUT = 90      # macOS может держать запрос доступа к папке сколько угодно
+
+
+def _first_open(path: str) -> None:
+    """Первый файл грузим после старта HTTP: окно не должно ждать разрешений macOS."""
+    box: dict[str, str] = {}
+
+    def work() -> None:
+        try:
+            open_document(path)
+        except Exception as e:  # noqa: BLE001
+            box["error"] = f"{type(e).__name__}: {e}"
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(FIRST_OPEN_TIMEOUT)
+    if worker.is_alive():
         with LOCK:
-            STATE["doc"] = Document.empty()
             STATE["loading"] = False
-            STATE["error"] = None
-        meta = STATE["doc"].meta()
+            STATE["error"] = ("macOS ждёт разрешение на доступ к папке — "
+                              "разрешите его в системном диалоге и откройте файл снова")
+        return
+    if box.get("error"):
+        with LOCK:
+            STATE["loading"] = False
+            STATE["error"] = box["error"]
+
+
+def serve(path: str | None = None, port: int = 8767, open_browser: bool = False):
     srv = make_server(port)
     url = f"http://127.0.0.1:{port}/"
+    # Сначала поднимаем HTTP и показываем пустую таблицу, потом читаем файл:
+    # если macOS ждёт разрешение на папку, интерфейс всё равно откроется.
+    with LOCK:
+        STATE["doc"] = Document.empty()
+        STATE["loading"] = bool(path)
+        STATE["error"] = None
+    if path:
+        threading.Thread(target=_first_open, args=(str(path),), daemon=True).start()
     try:
-        print(f"serving {url}  ({meta['name']}, {meta['sheets'][0]['rows']} строк)")
+        print(f"serving {url}")
     except UnicodeEncodeError:      # консоль без UTF-8
         print(f"serving {url}")
     if open_browser:
