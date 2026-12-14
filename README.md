@@ -181,5 +181,6 @@ and `python scripts/soak.py --file file.xlsx --ops 200`.
 
 Apache-2.0. Third-party licenses are listed in `NOTICE`.
 
-How to build, test and send a patch: [CONTRIBUTING.md](CONTRIBUTING.md). Security
+What is planned next: [ROADMAP.md](ROADMAP.md). How to build, test and send a patch:
+[CONTRIBUTING.md](CONTRIBUTING.md). Security
 reports: [SECURITY.md](SECURITY.md).

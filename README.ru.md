@@ -179,5 +179,6 @@ python -m PyInstaller packaging/sheetlight.spec --noconfirm
 
 Apache-2.0, тексты зависимостей в `NOTICE`.
 
-Как собирать, тестировать и присылать правки — [CONTRIBUTING.md](CONTRIBUTING.md).
+Что дальше — [ROADMAP.md](ROADMAP.md). Как собирать, тестировать и присылать правки —
+[CONTRIBUTING.md](CONTRIBUTING.md).
 Сообщения об уязвимостях — [SECURITY.md](SECURITY.md).
