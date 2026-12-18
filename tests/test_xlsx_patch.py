@@ -41,7 +41,7 @@ def styled_xlsx(tmp_path):
 
 def test_values_are_patched_and_styles_survive(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 0): "Новый товар", (0, 1): 999.5}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 0): "Новый товар", (1, 1): 999.5}})
 
     wb = openpyxl.load_workbook(out)
     ws = wb["Данные"]
@@ -59,7 +59,7 @@ def test_values_are_patched_and_styles_survive(styled_xlsx, tmp_path):
 
 def test_untouched_rows_keep_values(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 0): "Правка"}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 0): "Правка"}})
     ws = openpyxl.load_workbook(out)["Данные"]
     assert ws["A5"].value == "Товар 5"
     assert ws["B5"].value == 500
@@ -67,7 +67,7 @@ def test_untouched_rows_keep_values(styled_xlsx, tmp_path):
 
 def test_formula_written_with_cached_value(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 3): ("formula", "=B2*3", 2998.5)}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 3): ("formula", "=B2*3", 2998.5)}})
 
     ws_formula = openpyxl.load_workbook(out)["Данные"]
     assert ws_formula["D2"].value == "=B2*3"
@@ -78,7 +78,7 @@ def test_formula_written_with_cached_value(styled_xlsx, tmp_path):
 
 def test_date_cell_stays_date(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 2): "2027-01-15"}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 2): "2027-01-15"}})
     ws = openpyxl.load_workbook(out, data_only=True)["Данные"]
     assert ws["C2"].value.date() == dt.date(2027, 1, 15)
     assert ws["C2"].number_format == "yyyy-mm-dd"
@@ -87,21 +87,21 @@ def test_date_cell_stays_date(styled_xlsx, tmp_path):
 def test_strings_with_markup(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
     tricky = 'ООО "Ромашка" & <партнёр>'
-    save_patched(styled_xlsx, out, {"Данные": {(0, 0): tricky}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 0): tricky}})
     ws = openpyxl.load_workbook(out)["Данные"]
     assert ws["A2"].value == tricky
 
 
 def test_new_cell_in_row_is_inserted(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 7): "новый столбец"}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 7): "новый столбец"}})
     ws = openpyxl.load_workbook(out)["Данные"]
     assert ws["H2"].value == "новый столбец"
 
 
 def test_clearing_value_removes_cell(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 0): None}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 0): None}})
     ws = openpyxl.load_workbook(out)["Данные"]
     assert ws["A2"].value is None
     assert ws["A3"].value == "Товар 3"
@@ -109,7 +109,7 @@ def test_clearing_value_removes_cell(styled_xlsx, tmp_path):
 
 def test_calc_pr_forced(styled_xlsx, tmp_path):
     out = tmp_path / "out.xlsx"
-    save_patched(styled_xlsx, out, {"Данные": {(0, 1): 1.0}})
+    save_patched(styled_xlsx, out, {"Данные": {(1, 1): 1.0}})
     with zipfile.ZipFile(out) as z:
         xml = z.read("xl/workbook.xml").decode()
     assert "fullCalcOnLoad" in xml
@@ -128,7 +128,7 @@ def test_large_workbook_is_fast(tmp_path):
     wb.save(src)
 
     out = tmp_path / "big_out.xlsx"
-    changes = {"Данные": {(r, 1): f"правка {r}" for r in range(0, 10)}}
+    changes = {"Данные": {(r + 1, 1): f"правка {r}" for r in range(0, 10)}}
     t = time.time()
     save_patched(src, out, changes)
     elapsed = time.time() - t
@@ -152,3 +152,11 @@ def test_number_formats_are_written_to_file(styled_xlsx, tmp_path):
     assert ws["A2"].font.bold is True
     assert ws.column_dimensions["A"].width == 30
     wb.close()
+
+def test_header_can_be_renamed(styled_xlsx, tmp_path):
+    out = tmp_path / "renamed.xlsx"
+    save_patched(styled_xlsx, out, {"Данные": {(0, 0): "Наименование"}})
+    ws = openpyxl.load_workbook(out)["Данные"]
+    assert ws["A1"].value == "Наименование"
+    assert ws["A2"].value == "Товар 2"
+    assert ws["A2"].font.bold is True          # оформление соседних ячеек не тронуто

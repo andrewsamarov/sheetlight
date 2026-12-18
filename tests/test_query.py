@@ -120,3 +120,28 @@ def test_query_cache_evicts_by_memory_budget():
     assert cache.get("a") is None                 # вылетело по бюджету
     assert cache.get("b") is not None
     assert cache.used <= 10 or len(cache.order) == 1
+
+def test_search_finds_numbers_in_numeric_columns(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {}, q="1234.5")
+    assert table.num_rows == 1
+    assert values(table, "Товар") == ["Крем"]
+
+
+def test_search_finds_ru_dates(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {}, q="02.11.2026")
+    assert table.num_rows == 1
+    assert values(table, "Товар") == ["Тоник"]
+
+
+def test_search_finds_iso_dates(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {}, q="2026-11-03")
+    assert table.num_rows == 1
+
+
+def test_search_short_date(doc):
+    sheet = doc.sheets[0]
+    table = query.apply_filters(sheet, {}, q="04.11")
+    assert table.num_rows == 1

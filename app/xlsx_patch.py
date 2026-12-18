@@ -383,9 +383,9 @@ def _rewrite_sheet(src: zipfile.ZipFile, sheet_path: str, out,
                 out.write(prefix)
                 m = re.match(rb'<row [^>]*?r="(\d+)"', row_xml)
                 number = int(m.group(1)) if m else -1
-                data_row = number - 1 - offset   # над данными offset строк
-                if data_row in rows_changed:
-                    row_xml = _patch_row(row_xml, rows_changed.pop(data_row), kinds, date_styles)
+                row_key = number - 1             # 0 — первая строка файла (заголовок)
+                if row_key in rows_changed:
+                    row_xml = _patch_row(row_xml, rows_changed.pop(row_key), kinds, date_styles)
                 if formats:
                     row_xml = _apply_formats(row_xml, formats, xf_for)
                 out.write(row_xml)

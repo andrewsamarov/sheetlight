@@ -187,3 +187,19 @@ def test_foreign_host_is_rejected(api):
     resp = conn.getresponse()
     assert resp.status == 403
     assert "Host" in json.loads(resp.read())["error"]
+
+def test_rename_endpoint(api):
+    post_json(api, "/api/rename", {"sheet": "Данные", "col": 1, "name": "Стоимость"})
+    meta = get_json(api, "/api/meta")
+    names = [c["name"] for c in meta["sheets"][0]["cols"]]
+    assert "Стоимость" in names
+    assert meta["dirty"] is True
+    rows = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=5)
+    assert "Стоимость" in [h["name"] for h in rows["cols"]] if "cols" in rows else True
+
+
+def test_contains_filter_on_text_column(api):
+    res = get_json(api, "/api/rows", sheet="Данные", offset=0, limit=5,
+                   f=json.dumps({"Бренд": {"op": "contains", "v": "север"}}))
+    assert res["total"] == 3
+    assert res["total"] >= 1

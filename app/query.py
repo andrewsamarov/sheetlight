@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from typing import Any
 
@@ -66,8 +67,7 @@ def _mask_for(sheet: Sheet, col_idx: int, spec: dict):
         needle = spec.get("v")
         if needle in (None, ""):
             return None
-        text = col if pa.types.is_string(col.type) else pc.cast(col, pa.string())
-        return pc.match_substring(text, str(needle), ignore_case=True)
+        return _ci_contains(col, str(needle))
 
     if op == "notempty":
         text = pc.cast(col, pa.string())
@@ -102,15 +102,7 @@ def apply_filters(sheet: Sheet, filters: dict[str, dict], q: str = "") -> pa.Tab
         if m is not None:
             masks.append(pc.fill_null(m, False))
     if q:
-        subs = []
-        for c in range(sheet.ncols):
-            if sheet.kinds[c] == "text":
-                subs.append(pc.fill_null(pc.match_substring(sheet.col(c), q, ignore_case=True), False))
-        if subs:
-            m = subs[0]
-            for x in subs[1:]:
-                m = pc.or_(m, x)
-            masks.append(m)
+        masks.append(_search_mask(sheet, q))
     if not masks:
         return table
     m = masks[0]
@@ -185,6 +177,56 @@ def _release_memory() -> None:
         pa.default_memory_pool().release_unused()
     except Exception:  # noqa: BLE001
         pass
+
+
+DATE_ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+DATE_RU = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
+DATE_RU_SHORT = re.compile(r"^(\d{2})\.(\d{2})$")
+
+
+def _ci_contains(col, needle: str):
+    """Подстрока без учёта регистра, включая кириллицу (Arrow игнорирует только ASCII)."""
+    text = col if pa.types.is_string(col.type) else pc.cast(col, pa.string())
+    return pc.fill_null(pc.match_substring(pc.utf8_lower(text), needle.lower()), False)
+
+
+def _search_mask(sheet: Sheet, needle: str):
+    """Поиск по всем столбцам: текст, числа (равенство) и даты в обоих форматах."""
+    needle = needle.strip()
+    if not needle:
+        return pc.fill_null(pc.array([False] * sheet.nrows), False)
+    needle_num = None
+    if re.fullmatch(r"[-+]?[\d\s]+(?:[.,]\d+)?", needle):
+        needle_num = _as_float(needle)
+    date_variants = []
+    m_ru = DATE_RU.match(needle)
+    if m_ru:
+        date_variants.append(f"{m_ru.group(3)}-{m_ru.group(2)}-{m_ru.group(1)}")
+    m_short = DATE_RU_SHORT.match(needle)
+    if m_short:
+        date_variants.append(f"-{m_short.group(2)}-{m_short.group(1)}")
+
+    subs = []
+    for c in range(sheet.ncols):
+        col = sheet.col(c)
+        kind = sheet.kinds[c]
+        if kind == "num":
+            if needle_num is None:
+                continue
+            subs.append(pc.fill_null(pc.equal(pc.cast(col, pa.float64()), needle_num), False))
+            continue
+        if not pa.types.is_string(col.type):
+            continue
+        m = _ci_contains(col, needle)
+        for variant in date_variants:
+            m = pc.or_(m, _ci_contains(col, variant))
+        subs.append(pc.fill_null(m, False))
+    if not subs:
+        return pc.fill_null(pc.array([False] * sheet.nrows), False)
+    out = subs[0]
+    for x in subs[1:]:
+        out = pc.or_(out, x)
+    return out
 
 
 class QueryCache:

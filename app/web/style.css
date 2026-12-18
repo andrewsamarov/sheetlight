@@ -193,3 +193,11 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px
 #popReplace input[type=text],#popReplace input:not([type]){height:28px;border:1px solid #d7dae0;border-radius:6px;padding:0 8px;font:inherit}
 #popReplace .rchk{display:flex;align-items:center;gap:6px;font-size:12px;color:#4a4f57;margin-bottom:10px}
 #popReplace .racts{display:flex;gap:6px;justify-content:flex-end}
+
+/* переименование столбца прямо в шапке */
+.hc .hrename {
+  flex: 1; min-width: 0; font: inherit; font-weight: 600; color: inherit;
+  background: var(--surface, #fff); border: 1px solid #1a73e8; border-radius: 3px;
+  padding: 0 4px; height: 21px; outline: none;
+}
+#ctx .sep { height: 1px; background: rgba(0, 0, 0, .12); margin: 4px 6px; }

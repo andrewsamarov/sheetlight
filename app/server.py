@@ -487,6 +487,13 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["cache"].clear()
                     return self._json({"value": val, "kind": doc().sheet(body["sheet"]).kinds[int(body["col"])],
                                        "dirty": doc().is_dirty()})
+            if u.path == "/api/rename":
+                with LOCK:
+                    name = doc().rename_column(body["sheet"], int(body["col"]), body.get("name", ""))
+                    STATE["cache"].clear()
+                    sheet = doc().sheet(body["sheet"])
+                    return self._json({"name": name, "dirty": doc().is_dirty(),
+                                       "cols": sheet.column_names})
             if u.path == "/api/edit-batch":
                 with LOCK:
                     doc().begin_group()

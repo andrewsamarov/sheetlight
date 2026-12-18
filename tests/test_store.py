@@ -303,3 +303,23 @@ def test_normal_file_passes_zip_guard(sample_xlsx):
     from app.store import zip_guard
 
     zip_guard(sample_xlsx)          # не должно бросить
+
+def test_rename_column_and_save(sample_xlsx, tmp_path):
+    doc = Document.open(sample_xlsx)
+    name = doc.rename_column("Данные", 2, "Стоимость")
+    assert name == "Стоимость"
+    assert doc.sheets[0].column_names[2] == "Стоимость"
+    assert doc.meta()["dirty"] is True
+
+    out = tmp_path / "renamed.xlsx"
+    doc.save(out)
+    assert doc.is_dirty() is False
+
+    again = Document.open(out)
+    assert again.sheets[0].column_names[2] == "Стоимость"
+
+
+def test_rename_column_unique(sample_xlsx):
+    doc = Document.open(sample_xlsx)
+    name = doc.rename_column("Данные", 2, "Товар")
+    assert name == "Товар (2)"

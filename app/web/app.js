@@ -253,6 +253,46 @@ const rowOf = (r) => {
 };
 
 /* --------------------------------------------------------- отрисовка */
+function startRenameHeader(h, i) {
+  const c = S.cols[i];
+  const nm = h.querySelector(".nm");
+  if (!nm) return;
+  const input = document.createElement("input");
+  input.className = "hrename";
+  input.value = c.name;
+  nm.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    const val = input.value.trim();
+    if (!commit || !val || val === c.name) { renderHead(); return; }
+    try {
+      const res = await jpost("/api/rename", { sheet: S.sheet, col: i, name: val });
+      const oldName = c.name, newName = res.name;
+      S.cols[i].name = newName;
+      if (S.filters[oldName]) { S.filters[newName] = S.filters[oldName]; delete S.filters[oldName]; }
+      S.sorts = S.sorts.map((s) => (s.col === oldName ? { ...s, col: newName } : s));
+      if (S.sort.col === oldName) S.sort = { ...S.sort, col: newName };
+      if (S.meta) S.meta.dirty = res.dirty;
+      showFileName();
+      renderChips();
+      await reload();
+    } catch (err) {
+      toast("Не удалось переименовать: " + err.message);
+      renderHead();
+    }
+  };
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); input.blur(); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+}
+
 function renderHead() {
   const head = $("#head");
   head.style.width = totalWidth() + "px";
@@ -275,6 +315,13 @@ function renderHead() {
       S.anchor = null;
       renderHead();
       showCtx(e.clientX, e.clientY, [
+        { label: "Переименовать столбец…", run: () => startRenameHeader(h, i) },
+        { label: "Скопировать название", run: () => copyText(c.name) },
+        { sep: true },
+        { label: "Сортировать по возрастанию", run: () => toggleSort(i, "asc") },
+        { label: "Сортировать по убыванию", run: () => toggleSort(i, "desc") },
+        { label: "Фильтр по значениям", run: () => openFilter(i) },
+        { sep: true },
         { label: "Вставить столбец слева", run: () => structuralOp("insert-col") },
         { label: "Вставить столбец справа", run: () => structuralOp("insert-col-right") },
         { label: "Удалить столбец", run: () => structuralOp("delete-col") },
@@ -301,6 +348,7 @@ function renderHead() {
       if (e.shiftKey) { e.preventDefault(); toggleSort(i); return; }
       selectCell(0, i, false, true);
     });
+    h.addEventListener("dblclick", (e) => { e.preventDefault(); startRenameHeader(h, i); });
     head.appendChild(h);
   });
 }
@@ -531,6 +579,7 @@ async function refreshDirtyFlag() {
 
 /* ------------------------------------------------------------ фильтры */
 async function openFilter(c) {
+  hideCtx();
   S.filterCol = c;
   const name = S.cols[c].name;
   $("#fpName").textContent = name;
@@ -547,6 +596,8 @@ async function openFilter(c) {
     pop.style.top = (r.bottom + 6) + "px";
   }
   $("#fpSearch").value = "";
+  const cf = S.filters[name];
+  $("#fpContains").value = cf && cf.op === "contains" ? String(cf.v ?? "") : "";
   $("#fpVals").innerHTML = '<div style="padding:10px;color:#9aa0a6">загрузка…</div>';
   const d = await api(`/api/distinct?sheet=${encodeURIComponent(S.sheet)}&col=${encodeURIComponent(name)}`);
   S.filterState = buildFilterState(name, c, d);
@@ -884,9 +935,11 @@ function hideCtx() {
 }
 
 function showCtx(x, y, items) {
+  $("#popFilter").classList.remove("show");
   const el = $("#ctx");
   el.innerHTML = "";
   items.forEach((it) => {
+    if (it.sep) { const d = document.createElement("div"); d.className = "sep"; el.appendChild(d); return; }
     const b = document.createElement("button");
     b.textContent = it.label;
     b.onclick = (ev) => { ev.stopPropagation(); hideCtx(); it.run(); };
@@ -1099,6 +1152,16 @@ function wireEvents() {
   });
 
   $("#fpSearch").addEventListener("input", debounce(renderFilterList, 120));
+  $("#fpContains").addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || !S.filterState) return;
+    e.preventDefault();
+    const st = S.filterState;
+    const v = $("#fpContains").value.trim();
+    if (v) S.filters[st.name] = { op: "contains", v };
+    else if (S.filters[st.name] && S.filters[st.name].op === "contains") delete S.filters[st.name];
+    renderChips();
+    await reload();
+  });
   $("#fpApply").onclick = applyFilter;
   $("#fpReset").onclick = async () => {
     if (S.filterState) delete S.filters[S.filterState.name];
@@ -1145,9 +1208,16 @@ async function setSort(dir) {
 }
 
 /* Shift+клик по заголовку: добавить колонку в сортировку или перевернуть её. */
-async function toggleSort(i) {
+async function toggleSort(i, dir) {
   const name = S.cols[i].name;
   const at = S.sorts.findIndex((s) => s.col === name);
+  if (dir) {
+    S.sorts = [{ col: name, dir }];
+    S.sort = { col: null, dir: "asc" };
+    await reload();
+    renderHead();
+    return;
+  }
   if (at >= 0) {
     if (S.sorts[at].dir === "asc") S.sorts[at].dir = "desc";
     else S.sorts.splice(at, 1);

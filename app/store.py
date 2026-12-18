@@ -281,6 +281,7 @@ class Sheet:
         # сколько строк над данными (шапка и, если нашли позже, титульные строки)
         self.offset = max(1, int(offset))
         self.patches: dict[tuple[int, int], tuple[str, object]] = {}
+        self.headers: dict[int, str] = {}
         self._fcache: dict[tuple[str, int, int], object] = {}
         self._cols: dict[int, pa.Array] = {}
         self._sums: dict[int, float | None] | None = None
@@ -301,7 +302,9 @@ class Sheet:
 
     @property
     def column_names(self) -> list[str]:
-        return self.table.column_names
+        if not self.headers:
+            return list(self.table.column_names)
+        return [self.headers.get(i, name) for i, name in enumerate(self.table.column_names)]
 
     def col_index(self, name: str) -> int:
         try:
@@ -603,7 +606,23 @@ class Document:
         return 0
 
     def is_dirty(self) -> bool:
-        return any(sh.patches for sh in self.sheets)
+        return any(sh.patches or sh.headers for sh in self.sheets)
+
+    def rename_column(self, sheet_name: str, col: int, name: str) -> str:
+        s = self.sheet(sheet_name)
+        if not (0 <= col < s.ncols):
+            raise IndexError("столбец вне таблицы")
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("пустое имя столбца")
+        others = {n for i, n in enumerate(s.column_names) if i != col}
+        base, k = name, 2
+        while name in others:
+            name = f"{base} ({k})"
+            k += 1
+        s.headers[col] = name
+        s._sums = None
+        return name
 
     def meta(self) -> dict:
         return {
@@ -725,14 +744,17 @@ class Document:
     def _collect_changes(self):
         changes, kinds = {}, {}
         for sh in self.sheets:
-            if not sh.patches:
+            if not sh.patches and not sh.headers:
                 continue
             sheet_changes: dict[tuple[int, int], object] = {}
             for (r, c), p in sh.patches.items():
+                row = r + 1                    # 0 — заголовок, данные начинаются с 1
                 if p[0] == "f":
-                    sheet_changes[(r, c)] = ("formula", p[1], sh.value(r, c))
+                    sheet_changes[(row, c)] = ("formula", p[1], sh.value(r, c))
                 else:
-                    sheet_changes[(r, c)] = p[1]
+                    sheet_changes[(row, c)] = p[1]
+            for c, name in sh.headers.items():
+                sheet_changes[(0, c)] = name
             changes[sh.name] = sheet_changes
             kinds[sh.name] = {i: k for i, k in enumerate(sh.kinds)}
         return changes, kinds
@@ -741,8 +763,10 @@ class Document:
         """Правки становятся частью таблицы, история отмены очищается."""
         for sh in self.sheets:
             cols = [sh.col(c) for c in range(sh.ncols)]
-            sh.table = pa.Table.from_arrays(cols, names=sh.column_names)
+            names = sh.column_names
+            sh.table = pa.Table.from_arrays(cols, names=names)
             sh.patches.clear()
+            sh.headers.clear()
             sh._cols.clear()
             sh._fcache.clear()
             sh._sums = None
