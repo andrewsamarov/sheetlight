@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Search skipped numeric and date columns: a price, a barcode stored as a number
+  or a date typed as `10.11.2026` returned nothing. Search now covers every column
+  type, accepts `2026-11-10`, `10.11.2026` and `10.11`, and ignores case for
+  Cyrillic (Arrow's `ignore_case` folds ASCII only, so it is lowered manually).
+- A column filter could only list distinct values; substring search across a whole
+  column is now available in the filter panel («содержит», Enter).
+
+### Added
+
+- Rename a column header: double-click the header or use its context menu; the new
+  name is written into the header cell on save and keeps the cell's style. The same
+  menu copies the column name and sets sorting.
+
 ## 0.1.3 — 2026-12-14
 
 ### Fixed

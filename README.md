@@ -29,9 +29,15 @@ glues the parts together.
 It opens xlsx, xlsm and csv, with sheets as tabs. For csv it guesses the separator and
 handles a decimal comma, which most Russian exports use.
 
-Filtering works by value with checkboxes and counts, or by numeric range. Sorting goes
-from the filter panel or with a Shift-click on a header, and you can stack several
-columns with priority marks.
+Filtering works by value with checkboxes and counts, by numeric range, or by a substring
+inside one column. The table search (⌘F) covers every column type: text ignoring case,
+numbers, and dates typed as `2026-11-10`, `10.11.2026` or `10.11`. Sorting goes from the
+filter panel or with a Shift-click on a header, and you can stack several columns with
+priority marks.
+
+Column headers can be renamed with a double click or from the header context menu, which
+also copies the name. The new header is written into the file on save and keeps its cell
+style.
 
 Editing: type a value, paste a TSV block, fill down or right with ⌘D and ⌘R, insert and
 delete rows or columns, find and replace across the sheet. Undo reverts one operation
